@@ -98,6 +98,7 @@ typedef struct {
     int dim_time;          // seconds dimmed before locking / going dark, -1 = 20
     int dark_time;         // seconds until the display goes off, 0 = never, -1 = from APPLaunch
     int brightness;        // last brightness set in the launcher, -1 = from APPLaunch
+    int batt_off;          // power off at or below this battery %, 0 = never, -1 = 3
     int bt_named_only;     // Bluetooth scan lists only devices with a name, -1 = yes
     int first_run;
 } cfg_t;
