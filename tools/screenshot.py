@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Render launcher screens on a PC, without a CardputerZero.
+
+The launcher has a simulator mode: LAUNCHER_FB points it at a plain file instead of
+/dev/fb0 and LAUNCHER_KBD at a FIFO instead of the keyboard. This script runs the host
+build that way, feeds it key presses and saves the frame as PNG whenever a step ends
+in ".png".
+
+    make
+    tools/screenshot.py grid.png
+    tools/screenshot.py e all.png esc space c a search.png
+    tools/screenshot.py --scale 1 --root ~/applaunch-copy tab menu.png
+
+Steps, in order:
+    a … z, 0 … 9         letter and digit keys
+    up down left right   arrows (fn+F/X/Z/C on the device)
+    ok, esc, tab, space, bksp, pgup, pgdn, help (fn+H), minus, dot, slash
+    tab:3.5              hold a key for 3.5 seconds (any key name works)
+    sleep:1              wait one second
+    NAME.png             save the current frame
+
+By default the launcher sees a generated set of demo apps (no icons, so tiles show
+initials) and a fresh, empty config in a temporary HOME. --root uses a copy of a
+device's /usr/share/APPLaunch instead, for screenshots with the real icons.
+
+Commands the launcher would run (nmcli, sudo, dpkg-query) are replaced by stubs, the
+backlight is a temporary file, and apps in the demo set run /bin/true. Nothing on the
+PC is changed outside the temporary directory.
+
+Needs Python 3.8+ only (no Pillow). Linux only: it uses FIFOs and evdev event structs.
+"""
+import argparse
+import os
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+W, H = 320, 170
+
+# linux/input-event-codes.h
+KEYS = {
+    "esc": 1, "minus": 12, "bksp": 14, "backspace": 14, "tab": 15, "ok": 28, "enter": 28,
+    "space": 57, "dot": 52, "slash": 53, "up": 103, "pgup": 104, "left": 105, "right": 106,
+    "down": 108, "pgdn": 109, "help": 138, "shift": 42,
+}
+for i, row in enumerate(("qwertyuiop", "asdfghjkl", "zxcvbnm")):
+    for j, ch in enumerate(row):
+        KEYS[ch] = (16, 30, 44)[i] + j
+for i, ch in enumerate("1234567890"):
+    KEYS[ch] = 2 + i
+
+# id, name, Categories=, Comment=
+DEMO_APPS = [
+    ("files", "Files", "Utility", "Browse the SD card"),
+    ("music", "Music", "Audio", "Play MP3 and WAV"),
+    ("camera_app", "Camera", "Graphics", "Take photos"),
+    ("recorder", "Recorder", "Audio", "Record voice notes"),
+    ("compass", "Compass", "Utility", "Magnetometer compass"),
+    ("ir-remote", "IR remote", "", "Learn and send IR codes"),
+    ("piano", "Piano", "", "Play on the keyboard"),
+    ("keyboard-guide", "Keyboard guide", "Utility", "Every key explained"),
+    ("notes", "Notes", "Office", "Plain text notes"),
+    ("weather", "Weather", "Utility", "Forecast for your location"),
+    ("clock", "Clock", "Utility", "Alarm, timer, stopwatch"),
+    ("ssh-client", "SSH client", "Development", "Connect to a server"),
+    ("spectrum", "Spectrum", "HamRadio", "2.4 GHz spectrum view"),
+    ("mesh-chat", "Mesh chat", "HamRadio", "Text over a mesh network"),
+    ("fm-radio", "FM radio", "Radio", "Listen to FM broadcast"),
+    ("wifi-scanner", "Wi-Fi scanner", "Network", "Nearby networks and channels"),
+    ("snake", "Snake", "Game", "The classic"),
+    ("blocks", "Blocks", "Game", "Falling blocks puzzle"),
+    ("sudoku", "Sudoku", "Game", "Number puzzle"),
+    ("system-monitor", "System monitor", "System", "CPU, memory, temperature"),
+]
+
+
+def make_demo_root(root):
+    apps = os.path.join(root, "applications")
+    os.makedirs(apps, exist_ok=True)
+    os.makedirs(os.path.join(root, "share", "images"), exist_ok=True)
+    for i, (app_id, name, cats, comment) in enumerate(DEMO_APPS):
+        path = os.path.join(apps, app_id + ".desktop")
+        with open(path, "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec=/bin/true\n" % (name, comment))
+            if cats:
+                f.write("Categories=%s;\n" % cats)
+        t = 1700000000 + i * 3600   # fixed install order, so "recent" sorting is reproducible
+        os.utime(path, (t, t))
+
+
+def write_png(path, frame, scale):
+    rows = []
+    for y in range(H):
+        line = bytearray()
+        for x in range(W):
+            (v,) = struct.unpack_from("<H", frame, (y * W + x) * 2)
+            r, g, b = v >> 11, (v >> 5) & 63, v & 31
+            px = bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)))
+            line += px * scale
+        rows.extend([b"\0" + bytes(line)] * scale)
+
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W * scale, H * scale, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(png)
+
+
+class Sim:
+    proc = out = log = None
+
+    def start(self, binary, root, home, battery, tmp, clock=None):
+        self.fb = os.path.join(tmp, "fb.raw")
+        self.kbd = os.path.join(tmp, "kbd.fifo")
+        os.mkfifo(self.kbd)
+        bl = os.path.join(tmp, "backlight")
+        with open(bl, "w") as f:
+            f.write("60\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LAUNCHER_") and k != "XDG_CONFIG_HOME"}
+        env.update(HOME=home, LAUNCHER_FB=self.fb, LAUNCHER_KBD=self.kbd, LAUNCHER_ROOT=root,
+                   LAUNCHER_BACKLIGHT=bl, LAUNCHER_SIM_BATTERY=str(battery),
+                   LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO="/bin/false", LAUNCHER_DPKG_QUERY="/bin/false")
+        self.log = open(os.path.join(tmp, "launcher.log"), "w")
+        cmd = [binary]
+        if clock:   # libfaketime: a fixed wall clock for reproducible PNGs; timers keep real time
+            env["FAKETIME_DONT_FAKE_MONOTONIC"] = "1"
+            cmd = ["faketime", clock, binary]
+        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        self.out = None
+        end = time.time() + 5
+        while self.out is None:   # the FIFO accepts a writer once the launcher has opened it
+            try:
+                self.out = os.open(self.kbd, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                if self.proc.poll() is not None or time.time() > end:
+                    self.close()
+                    raise RuntimeError("launcher did not start (exit code %s)" % self.proc.returncode)
+                time.sleep(0.05)
+        os.set_blocking(self.out, True)
+        self.wait_stable(3.0)
+
+    def frame(self):
+        with open(self.fb, "rb") as f:
+            return f.read(W * H * 2)
+
+    def wait_stable(self, limit):
+        """Wait until the frame has stopped changing (or limit seconds passed)."""
+        end, last = time.time() + limit, None
+        while time.time() < end:
+            time.sleep(0.15)
+            if self.proc.poll() is not None:
+                raise RuntimeError("launcher exited with code %d" % self.proc.returncode)
+            cur = self.frame()
+            if cur == last and any(cur):
+                return
+            last = cur
+
+    def settled_frame(self):
+        """For reproducible PNGs: a blinking cursor alternates two frames every 530 ms.
+        Watch for 1.2 s and always pick the same one of them."""
+        seen = set()
+        for _ in range(12):
+            seen.add(self.frame())
+            time.sleep(0.1)
+        return max(seen)
+
+    def event(self, code, value):
+        t = time.time()
+        sec, usec = int(t), int((t % 1) * 1e6)
+        os.write(self.out, struct.pack("llHHi", sec, usec, 1, code, value) + struct.pack("llHHi", sec, usec, 0, 0, 0))
+
+    def key(self, code, hold=0.0):
+        self.event(code, 1)
+        time.sleep(hold or 0.03)
+        self.event(code, 0)
+        time.sleep(0.12)
+
+    def close(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.send_signal(signal.SIGTERM)
+            try:
+                self.proc.wait(3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        if self.out is not None:
+            os.close(self.out)
+            self.out = None
+        if self.log and not self.log.closed:
+            self.log.close()
+
+
+def main():
+    doc = __doc__.split("\n\n")
+    ap = argparse.ArgumentParser(description=doc[0], formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 epilog="examples:\n" + doc[2] + "\n\n" + doc[3])
+    ap.add_argument("steps", nargs="*", help="keys, KEY:SECONDS, sleep:SECONDS and NAME.png")
+    ap.add_argument("--bin", default=os.path.join(REPO, "build", "cardputerzero-launcher"),
+                    help="launcher binary (default: build/cardputerzero-launcher, built by make)")
+    ap.add_argument("--root", help="app root instead of the demo apps, e.g. a copy of /usr/share/APPLaunch")
+    ap.add_argument("--home", help="HOME to use (keeps config between runs); default: a fresh temporary one")
+    ap.add_argument("--scale", type=int, default=3, help="pixel scale of the PNGs (default 3, as in screenshots/)")
+    ap.add_argument("--battery", type=int, default=76, help="battery level shown (default 76)")
+    ap.add_argument("--clock", metavar="'YYYY-MM-DD HH:MM:SS'",
+                    help="start the launcher's wall clock at this time (needs faketime); "
+                         "makes PNGs of an unchanged build byte-identical")
+    ap.add_argument("-v", "--verbose", action="store_true", help="print the launcher's own output")
+    ap.add_argument("--write-demo-root", metavar="DIR", help="only write the demo app root to DIR and exit")
+    a = ap.parse_args()
+
+    if a.write_demo_root:
+        make_demo_root(a.write_demo_root)
+        return 0
+    if not any(s.endswith(".png") for s in a.steps):
+        ap.error("no NAME.png step: nothing would be saved")
+    for s in a.steps:
+        name = s.split(":")[0]
+        if not s.endswith(".png") and name != "sleep" and name.lower() not in KEYS:
+            ap.error("unknown key %r" % s)
+    if not os.access(a.bin, os.X_OK):
+        ap.error("%s not found, run make first" % a.bin)
+    if a.clock and not shutil.which("faketime"):
+        ap.error("--clock needs faketime (Debian/Ubuntu: apt install faketime)")
+
+    tmp = tempfile.mkdtemp(prefix="launcher-sim-")
+    sim, failed = None, False
+    try:
+        root = a.root
+        if not root:
+            root = os.path.join(tmp, "root")
+            make_demo_root(root)
+        home = a.home or os.path.join(tmp, "home")
+        os.makedirs(home, exist_ok=True)
+        sim = Sim()
+        sim.start(os.path.abspath(a.bin), os.path.abspath(root), os.path.abspath(home), a.battery, tmp, a.clock)
+        for s in a.steps:
+            if s.endswith(".png"):
+                sim.wait_stable(1.5)
+                write_png(s, sim.settled_frame() if a.clock else sim.frame(), a.scale)
+                print(s)
+            elif s.startswith("sleep:"):
+                time.sleep(float(s.split(":", 1)[1]))
+            else:
+                name, _, hold = s.partition(":")
+                sim.key(KEYS[name.lower()], float(hold) if hold else 0.0)
+    except (RuntimeError, OSError) as e:
+        print("screenshot.py: %s" % e, file=sys.stderr)
+        failed = True
+    finally:
+        if sim:
+            sim.close()
+        log = os.path.join(tmp, "launcher.log")
+        if (failed or a.verbose) and os.path.exists(log):
+            with open(log) as f:
+                sys.stderr.write(f.read())
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

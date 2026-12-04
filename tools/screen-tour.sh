@@ -1,0 +1,27 @@
+#!/bin/sh
+# Render the standard set of screens into OUTDIR with tools/screenshot.py.
+#
+#   tools/screen-tour.sh OUTDIR [BINARY]
+#
+# BINARY defaults to build/cardputerzero-launcher. With faketime installed the clock shows
+# 12:00, so two runs of an unchanged build give identical PNGs; CI uses that to list the
+# screens a pull request changes. Add screens here when you add a new one to the UI.
+set -eu
+OUT="${1:?usage: $0 OUTDIR [BINARY]}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+BIN="${2:-$HERE/../build/cardputerzero-launcher}"
+mkdir -p "$OUT"
+
+CLOCK=
+command -v faketime >/dev/null 2>&1 && CLOCK='2026-01-01 12:00:00'
+shot() { python3 "$HERE/screenshot.py" --bin "$BIN" ${CLOCK:+--clock "$CLOCK"} "$@"; }
+
+cd "$OUT"
+shot 01-favourites.png e 02-all.png e 03-radio.png e e 04-games.png
+shot space s n 05-search.png bksp bksp z z z 06-search-empty.png
+shot tab 07-app-menu.png esc e tab x x x x 08-app-menu-all.png
+shot right right down 09-selection.png s 10-sort.png
+shot p 11-settings.png ok 12-settings-display.png esc x x x ok 13-settings-look.png
+shot p x x x x ok 14-settings-apps.png esc f f ok 15-settings-network.png
+shot help 16-help-1.png c 17-help-2.png c 18-help-3.png
+shot tab:3.5 19-lock.png

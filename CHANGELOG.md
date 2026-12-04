@@ -1,0 +1,18 @@
+# Changelog
+
+User-visible changes per release. Pull requests add a line under **Unreleased**; the section gets its version number at release time.
+
+## Unreleased
+
+- Repository: contributor guide, notes for coding agents, issue and pull request templates, CI that builds the package and renders before/after screenshots of every pull request, and a PC simulator for screenshots (`tools/screenshot.py`).
+- README: comparison with the stock launcher, update, uninstall and troubleshooting sections.
+
+## 0.5.1 – 2026-12-04
+
+First public release.
+
+- 5 × 2 grid with number keys, tabs for favourites, all apps and categories, type-to-search that learns.
+- App menu: pin to a slot, change category, hide, info, uninstall.
+- Sort by name, most used or recently used; empty favourite slots fill with the most used apps.
+- Own lock screen and settings (display and lock, sound, Wi-Fi and Ethernet, look, apps, device info).
+- Runs as an app inside APPLaunch or, with `launcher-switch.sh install`, as the default launcher.

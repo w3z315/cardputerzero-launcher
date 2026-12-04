@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work or looks wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the All tab
+        2. Press TAB on …
+        3. …
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: fn+J saves one to ~/Pictures/Screenshots/. Drag it in here.
+  - type: input
+    id: version
+    attributes:
+      label: Launcher version
+      description: "Shown on the key help pages (fn+H, bottom right), or run: cardputerzero-launcher --version"
+      placeholder: "0.5.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How it runs
+      options:
+        - As an app inside the stock launcher (APPLaunch)
+        - As the default launcher (launcher-switch.sh install)
+        - In the PC simulator (tools/screenshot.py)
+    validations:
+      required: true
+  - type: input
+    id: image
+    attributes:
+      label: Device and system image
+      description: "Output of: dpkg-query -W applaunch && uname -r"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "When running as the default launcher: journalctl --user -u cardputerzero-launcher -b --no-pager | tail -50"
+      render: text

@@ -193,7 +193,7 @@ static int sort_mode(void)
     return 0;
 }
 static int s_sort_all;
-// A–Z; in "Alle" newly installed, never started apps come first
+// A–Z; in "All" newly installed, never started apps come first
 static int cmp_az(const void *x, const void *y)
 {
     if (s_sort_all) {
@@ -1585,7 +1585,7 @@ static void key_menu(int code)
 {
     app_t *a = &g_apps[menu_app];
     if (menu_info) { if (code == KEY_ESC || code == KEY_ENTER || code == KEY_TAB || code == KEY_OK) menu_info = 0; return; }
-    if (menu_pick) {   // digits only count here, after "Auf Platz legen"
+    if (menu_pick) {   // digits only count here, after "Put on slot"
         int p = digit_pos(code);
         if (p >= 0) { assign_slot(menu_app, p); close_menu(); }
         else if (code == KEY_ESC) menu_pick = 0;

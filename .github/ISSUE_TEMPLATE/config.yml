@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: CardputerZero hardware, system image or stock apps
+    url: https://docs.m5stack.com/en/CardputerZero
+    about: Questions about the device itself are better answered by M5Stack's documentation and community.

@@ -7,7 +7,9 @@ glyphs. Run after changing sizes or the character set: python3 tools/gen_font.py
 import os
 from PIL import Image, ImageDraw, ImageFont
 
-FONTDIR = "/usr/share/fonts/dejavu-sans-fonts"
+# Fedora path by default. Debian/Ubuntu (fonts-dejavu-core and fonts-dejavu-extra):
+#   FONTDIR=/usr/share/fonts/truetype/dejavu python3 tools/gen_font.py
+FONTDIR = os.environ.get("FONTDIR", "/usr/share/fonts/dejavu-sans-fonts")
 # (C name, file, pixel size)
 FONTS = [
     ("f_small", "DejaVuSans.ttf", 11),          # smallest text anywhere

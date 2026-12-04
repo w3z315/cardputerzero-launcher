@@ -1,100 +1,247 @@
 # CardputerZero Launcher
 
-An app launcher for the [M5Stack CardputerZero](https://docs.m5stack.com/en/CardputerZero): tabs for favourites and categories, a 5×2 grid with number keys, type-to-search, a lock screen and its own settings. Written in C with no dependencies besides libc/libm. It draws straight into the 320×170 framebuffer and reads the built-in keyboard through evdev.
+[![Build](https://github.com/w3z315/cardputerzero-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/w3z315/cardputerzero-launcher/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/w3z315/cardputerzero-launcher)](https://github.com/w3z315/cardputerzero-launcher/releases/latest)
+[![MIT licence](https://img.shields.io/github/license/w3z315/cardputerzero-launcher)](LICENSE)
 
-This is a personal project, not affiliated with M5Stack.
+A keyboard-first app launcher for the [M5Stack CardputerZero](https://docs.m5stack.com/en/CardputerZero). Ten apps per screen, each on a number key, tabs for favourites and categories, type-to-search, its own lock screen and settings.
+
+It is a single C program with no dependencies beyond libc and libm. It draws straight into the 320×170 framebuffer and reads the built-in keyboard through evdev. It installs next to the stock launcher, replaces nothing until you tell it to, and can be switched back with one command.
+
+This is a community project, not affiliated with M5Stack.
 
 | Favourites | All apps | Search |
 |---|---|---|
-| ![Favourites](screenshots/favourites.png) | ![All apps](screenshots/all.png) | ![Search](screenshots/search.png) |
+| ![Favourites tab: ten tiles with number keys](screenshots/favourites.png) | ![All apps, sorted A to Z](screenshots/all.png) | ![Search results while typing](screenshots/search.png) |
 
 | App menu | Settings | Key help |
 |---|---|---|
-| ![App menu](screenshots/menu.png) | ![Settings](screenshots/settings.png) | ![Key help](screenshots/help.png) |
+| ![App menu with pin, category, hide, info and uninstall](screenshots/menu.png) | ![Settings overview](screenshots/settings.png) | ![Key help page](screenshots/help.png) |
 
-Screenshots are rendered on a PC with the stock apps.
+<sub>Screenshots are rendered on a PC from the real code with the stock apps installed (see [Screenshots](CONTRIBUTING.md#screenshots)).</sub>
+
+## Contents
+
+- [Compared with the stock launcher](#compared-with-the-stock-launcher)
+- [Install](#install)
+- [Make it the default launcher](#make-it-the-default-launcher)
+- [Update](#update)
+- [Switch back to the stock launcher](#switch-back-to-the-stock-launcher)
+- [Uninstall](#uninstall)
+- [Keys](#keys)
+- [Files and settings](#files-and-settings)
+- [Troubleshooting](#troubleshooting)
+- [Known limits](#known-limits)
+- [Build from source](#build-from-source)
+- [Contributing](#contributing)
+
+## Compared with the stock launcher
+
+The CardputerZero ships with APPLaunch. This launcher reads the same app list, so every app from the App Store or your own `.deb` appears in both. What differs:
+
+| | Stock launcher (APPLaunch 0.6) | This launcher |
+|---|---|---|
+| Home screen | Carousel, three apps visible, one at a time in focus | Grid of 10 tiles per page, 5 × 2 |
+| Starting an app | Arrow to it, one app per key press, then Enter | Number keys **1 … 0** start a tile directly; arrows and Enter work too |
+| Finding an app | Scroll through the carousel | **Space** opens search: matches name, description, package and category, ignores case and accents, and also finds settings |
+| Search learns | No | The app you start for a query moves to the top next time |
+| Favourites | No | ★ tab with 10 fixed slots; empty slots fill with your most used apps (can be turned off) |
+| Groups | No | Tabs for All, Radio, Tools, Games, System; from the app's `Categories=` with a built-in mapping, changeable per app |
+| Order | Installation time | A–Z, most used or recently used (**S** switches); new, never started apps are marked |
+| Hide, pin, recategorise | Hide and reorder in the settings, away from the app | **TAB** on the app: pin to a slot, category, hide, info, uninstall |
+| Uninstall an app | App Store | App menu → Uninstall (asks for your sudo password) |
+| Lock | Locks after 30–60 s idle; any key, then TAB, then Enter | Dims first, then locks or only turns the display off (your choice); TAB, then Enter unlocks; hold TAB 3 s to lock now |
+| Lock screen and look | APPLaunch's lock picture | Its picture or your own PNGs; grid background and accent colour can follow the picture; optional lock sounds |
+| Settings | Inside the launcher | Own settings for display & lock, sound, Wi-Fi & Ethernet, look, apps and device info; **fn+H** shows a three-page key help |
+| ADB, updates, EXT port power, built-in CLI/SSH pages | Inside the launcher | Not built in; the **Old launcher** tile opens APPLaunch for these |
+| Apps with `Terminal=true` | Supported | Not yet |
+| Made with | C++ and LVGL | C, direct framebuffer drawing, no libraries |
+
+Brightness (fn+U/I), volume (fn+A/S/D), screenshots (fn+J) and ending a running app (hold ESC) work as in the stock launcher.
 
 ## Install
 
-Download the `.deb` from the [latest release](../../releases/latest), copy it to the device and run:
+You need a CardputerZero with the stock system image (APPLaunch installed), a network connection or an SD card to copy a file, and a terminal on the device (SSH, or the CLI page in the stock launcher).
+
+1. Download `cardputerzero-launcher_<version>_arm64.deb` from the [latest release](https://github.com/w3z315/cardputerzero-launcher/releases/latest).
+2. Copy it to the device, for example `scp cardputerzero-launcher_*_arm64.deb <user>@<device>:`
+3. Install it on the device:
+
+   ```sh
+   sudo apt install ./cardputerzero-launcher_*_arm64.deb
+   ```
+
+   (`sudo dpkg -i …` works as well.)
+
+It now shows up as **Launcher** inside the stock launcher and runs like any other app: hold ESC for 1.5 seconds to leave it. Try it this way first. Nothing else on the device changes, apart from a small system service that hands the display over from the boot logo when this launcher is the default (it does nothing otherwise).
+
+## Make it the default launcher
+
+Run this on the device as your normal user, **not** with sudo:
 
 ```sh
-sudo dpkg -i cardputerzero-launcher_*_arm64.deb
+sh /usr/share/cardputerzero-launcher/launcher-switch.sh install
 ```
 
-It now appears as **Launcher** inside the stock launcher (APPLaunch) and runs like any other app. Try it this way first.
-
-## Use it instead of the stock launcher
-
-Run on the device as your normal user, not with sudo:
+This saves the current state to `~/launcher-backup-<date>/`, disables `APPLaunch.service` and enables `cardputerzero-launcher.service`. The stock launcher stays installed and remains reachable through the **Old launcher** tile in the System tab. Check the state at any time with:
 
 ```sh
-sh /usr/share/cardputerzero-launcher/launcher-switch.sh install   # switch over
-sh /usr/share/cardputerzero-launcher/launcher-switch.sh status    # show both services
-sh /usr/share/cardputerzero-launcher/launcher-switch.sh restore   # back to APPLaunch
+sh /usr/share/cardputerzero-launcher/launcher-switch.sh status
 ```
 
-`install` saves the previous state to `~/launcher-backup-<date>/`, disables `APPLaunch.service` and enables `cardputerzero-launcher.service`. Nothing is deleted. The stock launcher stays reachable under *System → Old launcher*.
+## Update
 
-Run `restore` **before** removing the package:
+Download the new `.deb` from the [releases](https://github.com/w3z315/cardputerzero-launcher/releases) and install it over the old one. Your favourites and settings are kept.
 
 ```sh
-sudo dpkg -r cardputerzero-launcher
+sudo apt install ./cardputerzero-launcher_<new-version>_arm64.deb
+```
+
+If it is your default launcher, restart it to load the new version (or reboot):
+
+```sh
+systemctl --user restart cardputerzero-launcher.service
+```
+
+The version is shown at the bottom right of the key help (fn+H) and by `cardputerzero-launcher --version`.
+
+> [!NOTE]
+> A system update that upgrades the `applaunch` package turns APPLaunch back on. Run `launcher-switch.sh install` again afterwards.
+
+## Switch back to the stock launcher
+
+```sh
+sh /usr/share/cardputerzero-launcher/launcher-switch.sh restore
+```
+
+APPLaunch is enabled and started again, this launcher's service is disabled. The package stays installed, so you can still start **Launcher** from inside APPLaunch, or switch over again later.
+
+## Uninstall
+
+1. If this is your default launcher, switch back first. This matters: removing the package while it is the default leaves the device without a launcher on the next boot.
+
+   ```sh
+   sh /usr/share/cardputerzero-launcher/launcher-switch.sh restore
+   ```
+
+2. Remove the package:
+
+   ```sh
+   sudo apt remove cardputerzero-launcher
+   ```
+
+   This removes the program, its services and the **Launcher** entry, and disables the boot logo service.
+
+3. Optional, to remove every trace in your home directory:
+
+   ```sh
+   rm -rf ~/.config/cardputerzero-launcher   # favourites, settings, usage counters
+   rm -rf ~/launcher-backup-*                 # backups made by launcher-switch.sh install
+   ```
+
+   Screenshots you took with fn+J stay in `~/Pictures/Screenshots/`.
+
+APPLaunch's own settings are never written by this launcher, so there is nothing to undo there.
+
+**Removed the package without switching back first?** Log in over SSH as your normal user and run:
+
+```sh
+systemctl --user disable cardputerzero-launcher.service
+systemctl --user enable --now APPLaunch.service
 ```
 
 ## Keys
 
-| Key | Grid |
+In the grid:
+
+| Key | Action |
 |---|---|
-| F X Z C or arrows | move; next page at the edge |
-| 1 … 0 | start tile |
-| OK | start selection |
-| Space | search |
-| Q / E | previous / next tab |
-| S | sort order: A–Z, most used, recently used |
-| P | settings |
-| TAB | app menu (pin, category, hide, info, uninstall) |
-| TAB held 3 s | lock; TAB then ENTER unlocks |
-| ESC | back to ★ |
-| ⌫ | select the last started app |
-| fn+H | key help |
-| fn+U / I | brightness |
-| fn+A / S / D | mute, volume down / up |
-| fn+J | screenshot |
-| ESC held 1.5 s in an app | end the app and return |
+| F X Z C, or fn + F X Z C (arrows) | Move the selection; at the edge, go to the next page |
+| 1 … 0 | Start the tile on this page |
+| OK (Enter) | Start the selected app; on an empty ★ slot, choose an app for it |
+| Space | Search |
+| Q / E | Previous / next tab |
+| S | Sort order: A–Z, most used, recently used |
+| P | Settings |
+| TAB | App menu: pin to a slot, category, hide, info, sort order, uninstall |
+| TAB held 3 s | Lock (TAB, then Enter unlocks) |
+| ESC | Back to ★, slot 1 |
+| ⌫ | Select the app you started last |
+| fn+H | Key help |
 
-In search: type to filter, fn+F / X to choose, OK to start, ESC to close.
+In search: type to filter, fn+F / fn+X to choose a hit, fn+L / fn+M to jump three hits, OK to start, TAB for the hit's app menu, ESC to close.
 
-## Build
+Everywhere, also while an app is running:
 
-With Docker or Podman on a PC:
+| Key | Action |
+|---|---|
+| fn+U / fn+I | Brightness down / up |
+| fn+A | Mute / unmute |
+| fn+S / fn+D | Volume down / up |
+| fn+J | Screenshot to `~/Pictures/Screenshots/` |
+| ESC held 1.5 s | End the running app and return |
+
+## Files and settings
+
+| Path | What |
+|---|---|
+| `/usr/share/APPLaunch/applications/*.desktop` | The app list, shared with the stock launcher. Read only. |
+| `~/.config/cardputerzero-launcher/config.json` | Favourites, categories, hidden apps, sort order, look, lock and usage counters. Written by the settings; a damaged file is kept aside and defaults are loaded. |
+| `~/.config/cardputerzero/config.json` | APPLaunch's settings. Read for defaults (brightness, idle time, hidden apps), never written. |
+| `~/Pictures/Sperrbilder/*.png` | Your own lock screen pictures, chosen in Settings → Look. |
+| `~/Pictures/Screenshots/` | Screenshots taken with fn+J. |
+| `/usr/share/cardputerzero-launcher/` | `launcher-switch.sh` and the boot logo helper. |
+
+## Troubleshooting
+
+**The boot logo stays on screen after switching.** The system's boot logo service only lets go of the display for APPLaunch. The package ships `cardputerzero-launcher-splash.service` to stop it once this launcher runs. Check it with `systemctl status cardputerzero-launcher-splash.service`; it should be enabled. Reinstalling the package enables it again.
+
+**APPLaunch is back after a system update.** Expected: the `applaunch` package re-enables itself. Run `launcher-switch.sh install` again.
+
+**"Keyboard not found" on screen.** The launcher looks for the built-in TCA8418 keyboard under `/dev/input` and retries every two seconds. Check that the device exists (`ls /dev/input/by-path/`) and that your user may read it.
+
+**An app hangs.** Hold ESC for 1.5 seconds to end it.
+
+**Logs**, when running as the default launcher:
 
 ```sh
-./build.sh 0.5.1          # dist/cardputerzero-launcher_0.5.1_arm64.deb
+journalctl --user -u cardputerzero-launcher -b --no-pager | tail -50
 ```
 
-Or on the device (needs `gcc` and `make`):
+## Known limits
+
+- Apps with `Terminal=true` do not start yet.
+- ADB, system updates and EXT port power are only in the stock settings (Old launcher tile).
+- Uninstalling an app from the menu runs `sudo dpkg -r` and may ask for your sudo password.
+- Tested on one CardputerZero. Use at your own risk, and see [Switch back](#switch-back-to-the-stock-launcher) if anything goes wrong.
+
+## Build from source
+
+On a PC with Docker or Podman, cross-compiled for arm64:
+
+```sh
+./build.sh 0.5.1          # writes dist/cardputerzero-launcher_0.5.1_arm64.deb
+```
+
+On the device itself (needs `gcc` and `make`):
 
 ```sh
 make deb VERSION=0.5.1
 ```
 
-`make` alone builds a host binary, which is useful to check that the code compiles.
+`make` alone builds a binary for the machine you are on. On a Linux PC you can run that binary in a simulator and take screenshots without a device:
 
-## Files
+```sh
+make
+tools/screenshot.py home.png space m u search.png
+```
 
-- Apps are read from `/usr/share/APPLaunch/applications/*.desktop`.
-- Settings are stored in `~/.config/cardputerzero-launcher/config.json`.
-- APPLaunch's settings are read, never written.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the simulator, the checks and how the code is laid out.
 
-## Known limits
+## Contributing
 
-- Apps with `Terminal=true` are not supported yet.
-- An update of the `applaunch` package re-enables APPLaunch. Run `launcher-switch.sh install` again.
-- The package enables a small system service that releases the boot logo once this launcher runs.
-- Uninstalling an app from the menu runs `sudo dpkg -r` and may ask for your sudo password.
-- Tested on one CardputerZero only. Use at your own risk.
+Bug reports, ideas and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first. The short version: keep it small and dependency-free, run the checks, and **show a before/after screenshot for every change that is visible on screen**. Coding agents find their notes in [AGENTS.md](AGENTS.md).
 
 ## Licence
 
-[MIT](LICENSE). Bundled third-party material is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+[MIT](LICENSE). Bundled third-party material (stb_image, DejaVu glyphs) is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
