@@ -2024,10 +2024,14 @@ int main(int argc, char **argv)
             long long left = lock_vis_until - now;
             if (left < timeout) timeout = left > 0 ? (int)left : 0;
         }
-        struct pollfd pfd = {kbd_fd, POLLIN, 0};
+        struct pollfd pfds[2] = {{kbd_fd, POLLIN, 0}, {-1, 0, 0}};
         static double cs = -1;
         if (cs < 0) { const char *e = getenv("LAUNCHER_CLOCK_SCALE"); cs = e && atof(e) > 0 ? atof(e) : 1; }
-        int r = poll(&pfd, kbd_fd >= 0 ? 1 : 0, (int)(timeout / cs));
+        pfds[1].fd = bt_fd(&pfds[1].events);   // Bluetooth (D-Bus), once a Bluetooth page was opened
+        int r = poll(pfds, 2, (int)(timeout / cs));
+        if (bt_process()) dirty = 1;
+        struct pollfd pfd = pfds[0];
+        if (r > 0 && !(pfd.revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) continue;
         if (r < 0 && errno != EINTR) usleep(100000);
         if (r <= 0) continue;
         if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) { kbd_close(); kbd_missing = 1; dirty = 1; continue; }

@@ -24,6 +24,7 @@ shot tab 07-app-menu.png esc e tab x x x x 08-app-menu-all.png
 shot right right down 09-selection.png s 10-sort.png
 shot p 11-settings.png ok 12-settings-display.png esc x x x ok 13-settings-look.png
 shot p x x x x ok 14-settings-apps.png esc f f ok 15-settings-network.png
+shot p x x ok x x x x x x x x x x ok 29-bluetooth.png x x x 30-bluetooth-device.png x x ok right sleep:0.5 ok 31-bluetooth-new-devices.png x ok right sleep:0.5 ok sleep:1 32-bluetooth-confirm-code.png
 shot help 16-help-1.png c 17-help-2.png c 18-help-3.png
 shot tab:3.5 19-lock.png
 shot p x x x x x x ok 20-settings-system.png ok 24-updates.png x ok sleep:1 25-updates-checked.png esc x x x x x x x x ok 21-confirm-power-off.png

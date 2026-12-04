@@ -14,23 +14,25 @@ static void st_run(int id);
 static const char *key_char(int code);
 
 enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO, SR_TEXT };   // TEXT: a line of a paragraph
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_ADBINFO, P_N };
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_ADBINFO, P_BT, P_BTSCAN, P_N };
 static const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
                                             "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
-                                            "Saved networks", "System", "Updates", "Set the time", "ADB"};
+                                            "Saved networks", "System", "Updates", "Set the time", "ADB", "Bluetooth",
+                                            "New devices"};
 enum {
     I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
     I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
     I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH,
-    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN, I_ADB
+    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN, I_ADB,
+    I_BT_POWER, I_BT_DISC, I_BT_NAME, I_BT_NAMED, I_BT_DEV, I_BT_REMOVE, I_BT_SCAN, I_BT_RESET, I_BT_RESCAN, I_BT_PAIR, I_BT_AGENT
 };
 typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
 static srow_t st_rows[80];
-static int st_n, st_page, st_sel, st_top, st_stack[8], st_stack_sel[8], st_depth;
+static int st_n, st_page, st_sel, st_top, st_stack[8], st_stack_sel[8], st_stack_id[8], st_depth;
 static int st_confirm = 0, st_confirm_sel, st_preview, st_confirm_arg;   // confirm: row id waiting for "Ja"
 static char st_confirm_buf[160];
 // text entry (Wi-Fi password, hidden SSID): masked by default, TAB shows it
-enum { TI_NONE, TI_PW, TI_HSSID, TI_HPW, TI_SUDO };
+enum { TI_NONE, TI_PW, TI_HSSID, TI_HPW, TI_SUDO, TI_BTNAME, TI_BTPIN };
 static int ti_purpose, ti_show;
 static char ti_buf[64], ti_ssid[64];
 static netinfo_t nw_info;
@@ -128,6 +130,9 @@ static void fmt_secs(int s, char *out, size_t cap)
 static void build_settings(void);
 static void st_busy(const char *what);
 #include "system.inc"
+#include "bt.inc"
+static char bt_sel_path[96];   // device the open confirmation is about
+static int bt_sel(void) { for (int i = 0; i < btd_n; i++) if (!strcmp(btd[i].path, bt_sel_path)) return i; return -1; }
 
 static void build_settings(void)
 {
@@ -137,7 +142,7 @@ static void build_settings(void)
     case P_MAIN:
         st_add(SR_PAGE, I_PAGE, P_DISPLAY, "Display & lock", "Brightness, lock");
         st_add(SR_PAGE, I_PAGE, P_SOUND, "Sound", "Volume");
-        st_add(SR_PAGE, I_PAGE, P_NET, "Network", "Wi-Fi, Ethernet");
+        st_add(SR_PAGE, I_PAGE, P_NET, "Network", "Wi-Fi, Ethernet, Bluetooth");
         st_add(SR_PAGE, I_PAGE, P_LOOK, "Look", "Pictures, colour");
         st_add(SR_PAGE, I_PAGE, P_APPS, "Apps", "Favourites, categories");
         st_add(SR_PAGE, I_PAGE, P_INFO, "Info", "Battery, storage");
@@ -181,6 +186,58 @@ static void build_settings(void)
         st_add(SR_HEAD, I_NONE, 0, "Ethernet", NULL);
         int eth = nm_eth_state(v, sizeof v);
         st_add(SR_ACTION, I_ETH, eth, eth == 1 ? "Disconnect Ethernet …" : "Connect Ethernet", v);
+        st_add(SR_HEAD, I_NONE, 0, "Bluetooth", NULL);
+        bt_refresh();
+        if (!bta.ok) snprintf(v, sizeof v, "not available");
+        else {
+            int nc = 0;
+            for (int i = 0; i < btd_n; i++) nc += btd[i].connected;
+            if (!bta.powered) snprintf(v, sizeof v, "off");
+            else if (nc) snprintf(v, sizeof v, "on · %d connected", nc);
+            else snprintf(v, sizeof v, "on");
+        }
+        st_add(SR_PAGE, I_PAGE, P_BT, "Bluetooth", v);
+        break;
+    }
+    case P_BT: {
+        bt_refresh();
+        if (!bta.ok) {
+            st_add(SR_INFO, I_NONE, 0, "Bluetooth", bta.blocked ? "blocked by rfkill" : "no adapter / BlueZ missing");
+            break;
+        }
+        st_add(SR_VALUE, I_BT_POWER, 0, "Bluetooth", bta.blocked ? "blocked (rfkill)" : bta.powered ? "on" : "off");
+        st_add(SR_ACTION, I_BT_NAME, 0, "Device name", bta.alias);
+        if (!bta.powered) break;
+        st_add(SR_VALUE, I_BT_DISC, 0, "Visible to others", bta.discoverable ? "on" : "off");
+        st_add(SR_HEAD, I_NONE, 0, "Paired devices", NULL);
+        int np = 0;
+        for (int i = 0; i < btd_n; i++) {
+            if (!btd[i].paired) continue;
+            np++;
+            const char *st = !strcmp(btd[i].path, bt_busy_path) ? "…" : btd[i].connected ? "connected" : "not connected";
+            st_add(SR_ACTION, I_BT_DEV, i, btd[i].alias, st);
+        }
+        if (!np) st_add(SR_INFO, I_NONE, 0, "No paired devices", "");
+        st_add(SR_HEAD, I_NONE, 0, "New devices", NULL);
+        st_add(SR_ACTION, I_BT_SCAN, 0, "Search for devices …", "");
+        st_add(SR_VALUE, I_BT_NAMED, 0, "Only devices with a name", bt_named_only() ? "on" : "off");
+        st_add(SR_HEAD, I_NONE, 0, "Trouble", NULL);
+        st_add(SR_ACTION, I_BT_RESET, 0, "Restart Bluetooth …", "off and on again");
+        break;
+    }
+    case P_BTSCAN: {
+        bt_refresh();
+        st_add(SR_ACTION, I_BT_RESCAN, 0, bta.discovering ? "Searching …" : "Search again", bta.discovering ? "OK stops" : "");
+        int n = 0;
+        for (int i = 0; i < btd_n; i++) {
+            if (btd[i].paired || (bt_named_only() && !btd[i].has_name)) continue;
+            n++;
+            if (!strcmp(btd[i].path, bt_busy_path)) snprintf(v, sizeof v, "pairing …");
+            else if (btd[i].rssi > -999) snprintf(v, sizeof v, "%d dBm · pair", btd[i].rssi);
+            else snprintf(v, sizeof v, "pair");
+            st_add(SR_ACTION, I_BT_PAIR, i, btd[i].alias, v);
+        }
+        if (!n) st_add(SR_INFO, I_NONE, 0, bta.discovering ? "Nothing found yet" : "Nothing found", "");
         break;
     }
     case P_WIFI:
@@ -390,9 +447,38 @@ static void build_settings(void)
     if (st_rows[st_sel].type == SR_HEAD) st_sel++;
 }
 
-// Called every loop turn: keeps the clock and a running update current on the System pages.
+static void open_settings(int page);
+static void st_go(int page);
+static void bt_agent_show(void)   // BlueZ asks (or stopped asking): show or close the dialog
+{
+    if (ag.kind == BA_NONE) {
+        if (ti_purpose == TI_BTPIN) ti_purpose = TI_NONE;
+        if (st_confirm == I_BT_AGENT) st_confirm = 0;
+        if (mode == M_SETTINGS) build_settings();
+        return;
+    }
+    if (g_locked) { bt_agent_answer(0, NULL); return; }   // nobody pairs through the lock screen
+    last_input = now_ms();
+    if (screen_off || dimmed) display_on();
+    if (mode != M_SETTINGS) { open_settings(P_MAIN); st_go(P_NET); st_go(P_BT); }
+    memset(ti_buf, 0, sizeof ti_buf);
+    ti_purpose = TI_NONE; st_confirm = 0; st_preview = 0;
+    if (ag.kind == BA_PIN || ag.kind == BA_PASSKEY) { ti_purpose = TI_BTPIN; ti_show = 1; }
+    else { st_confirm = I_BT_AGENT; st_confirm_sel = 0; st_confirm_opened = now_ms(); }
+}
+
+// Called every loop turn: keeps the clock and a running update current on the System pages,
+// and the device list on the Bluetooth pages.
 static int settings_tick(void)
 {
+    if (mode == M_SETTINGS && !ti_purpose && !st_confirm && (st_page == P_BT || st_page == P_BTSCAN)) {
+        static long long next;
+        long long now = now_ms();
+        if (now < next) return 0;
+        next = now + 1500;
+        build_settings();
+        return 1;
+    }
     if (mode != M_SETTINGS || ti_purpose || st_confirm || (st_page != P_SYSTEM && st_page != P_UPDATES)) return 0;
     static int last_min = -1, was_running;
     static long long last_mt;
@@ -431,7 +517,7 @@ static void st_go(int page)
     if (page == P_SYSTEM) sys_refresh();
     if (page == P_UPDATES) upd_load();
     if (page == P_TIME) { time_t t = time(NULL); localtime_r(&t, &st_tm); st_tm.tm_sec = 0; }
-    if (st_depth < 8) { st_stack[st_depth] = st_page; st_stack_sel[st_depth] = st_sel; st_depth++; }
+    if (st_depth < 8) { st_stack[st_depth] = st_page; st_stack_sel[st_depth] = st_sel; st_stack_id[st_depth] = st_rows[st_sel].id * 1000 + st_rows[st_sel].arg; st_depth++; }
     st_page = page; st_sel = 0; st_top = 0;
     build_settings();
 }
@@ -439,9 +525,14 @@ static void st_go(int page)
 static int st_back(void)   // 0 when leaving the settings
 {
     if (!st_depth) return 0;
+    if (st_page == P_BTSCAN && bta.discovering) bt_simple(bta.path, "org.bluez.Adapter1", "StopDiscovery", NULL, NULL);
     st_depth--;
     st_page = st_stack[st_depth]; st_sel = st_stack_sel[st_depth]; st_top = 0;
     build_settings();
+    // the list may have changed meanwhile (Bluetooth devices): find the same row again
+    for (int i = 0; i < st_n; i++)
+        if (st_rows[i].type != SR_HEAD && st_rows[i].id * 1000 + st_rows[i].arg == st_stack_id[st_depth]) { st_sel = i; break; }
+    if (st_sel >= 7) st_top = st_sel - 6;
     return 1;
 }
 
@@ -508,6 +599,10 @@ static void st_change(srow_t *r, int dir)
         if (nw_info.wifi_on) { st_confirm = I_WIFI_ON; st_confirm_sel = 0; st_confirm_opened = now_ms(); return; }
         st_run(I_WIFI_ON);
         return;
+    case I_BT_POWER: case I_BT_DISC:   // radio: ask first, both ways
+        st_confirm = r->id; st_confirm_sel = 0; st_confirm_opened = now_ms();
+        return;
+    case I_BT_NAMED: g_cfg.bt_named_only = !bt_named_only(); break;
     case I_NTP: case I_EXT5V: case I_GROVE5V: case I_ADB:   // ask first, both ways
         if ((r->id == I_EXT5V && sy.ext5v < 0) || (r->id == I_GROVE5V && sy.grove5v < 0) || (r->id == I_NTP && sy.ntp < 0)) {
             show_toast("Not available"); return;
@@ -638,6 +733,49 @@ static void st_run(int id)   // actions after confirmation (or without one)
         sys_refresh(); build_settings(); break;
     }
     case I_NTP: su_start(sy.ntp ? SU_NTP_OFF : SU_NTP_ON); break;
+    case I_BT_POWER:
+        if (!bta.powered && bta.blocked == 1) {   // soft block: lift it first, as APPLaunch does
+            const char *ra[] = {"unblock", "bluetooth", NULL};
+            if (getenv("LAUNCHER_FAKEBIN")) sys_run("rfkill", ra, out, sizeof out, 5000);
+            else { char *av[] = {"/usr/sbin/rfkill", "unblock", "bluetooth", NULL}; run_cmd(av, NULL, out, sizeof out, 5000); }
+        }
+        if (bta.blocked == 2) { show_toast("Bluetooth blocked by a switch"); break; }
+        if (!bt_set("Powered", !bta.powered)) show_toast(bta.powered ? "Bluetooth off" : "Bluetooth on");
+        bt_refresh(); build_settings(); break;
+    case I_BT_DISC:
+        if (!bta.discoverable) bt_agent_register();   // phones may pair right away
+        if (!bt_set("Discoverable", !bta.discoverable)) show_toast(bta.discoverable ? "Not visible" : "Visible to others");
+        bt_refresh(); build_settings(); break;
+    case I_BT_RESET:
+        st_busy("Restarting Bluetooth …");
+        bt_set("Powered", 0); usleep(800000); bt_set("Powered", 1);
+        show_toast("Bluetooth restarted");
+        bt_refresh(); build_settings(); break;
+    case I_BT_DEV: {
+        int i = bt_sel();
+        if (i < 0) break;
+        if (btd[i].connected) {
+            if (!bt_simple(btd[i].path, "org.bluez.Device1", "Disconnect", NULL, NULL)) show_toast("Disconnected");
+        } else if (!bt_async(btd[i].path, "Connect", "Connect", 35000000ULL)) show_toast("Connecting …");
+        bt_refresh(); build_settings(); break;
+    }
+    case I_BT_REMOVE: {
+        int i = bt_sel();
+        if (i < 0) break;
+        if (!bt_simple(bta.path, "org.bluez.Adapter1", "RemoveDevice", "o", btd[i].path)) show_toast("Device removed");
+        bt_refresh(); build_settings(); break;
+    }
+    case I_BT_SCAN:
+        if (!bt_simple(bta.path, "org.bluez.Adapter1", "StartDiscovery", NULL, NULL)) st_go(P_BTSCAN);
+        break;
+    case I_BT_PAIR: {
+        int i = bt_sel();
+        if (i < 0) break;
+        if (bt_agent_register()) { show_toast("Pairing agent not available"); break; }
+        if (!bt_async(btd[i].path, "Pair", "Pair", 90000000ULL)) show_toast("Pairing …");
+        build_settings(); break;
+    }
+    case I_BT_AGENT: bt_agent_answer(1, NULL); break;
     case I_ADB: su_start(sy.adb_active || sy.adb_enabled ? SU_ADB_OFF : SU_ADB_ON); break;
     case I_TAPPLY: su_start(SU_SETTIME); break;
     case I_UPD_CHECK: upd_check(); build_settings(); break;
@@ -676,6 +814,23 @@ static const char *confirm_text(int id)
     case I_EXT5V: return sy.ext5v ? "Turn off 5 V on the EXT port?\nA connected cap loses power." : "Turn on 5 V on the EXT port?\nOnly with a matching cap or device.";
     case I_GROVE5V: return sy.grove5v ? "Turn off 5 V on the Grove port?\nA Grove device loses power." : "Turn on 5 V on the Grove port?\nOnly with a matching Grove device.";
     case I_UPD_RUN: snprintf(st_confirm_buf, sizeof st_confirm_buf, "Update %d app%s?\nRuns in the background, takes minutes.", upd_newer, upd_newer == 1 ? "" : "s"); return st_confirm_buf;
+    case I_BT_POWER: return bta.powered ? "Turn Bluetooth off?\nConnected devices disconnect." : "Turn Bluetooth on?";
+    case I_BT_DISC: return bta.discoverable ? "Make it invisible?" : "Make it visible to others?\nOther devices can find it.";
+    case I_BT_RESET: return "Restart Bluetooth?\nConnected devices drop briefly.";
+    case I_BT_SCAN: return "Search for devices?\nThe CardputerZero transmits.";
+    case I_BT_DEV: case I_BT_REMOVE: case I_BT_PAIR: {
+        int i = bt_sel();
+        const char *n = i >= 0 ? btd[i].alias : "device";
+        if (id == I_BT_REMOVE) snprintf(st_confirm_buf, sizeof st_confirm_buf, "Remove %s?\nPair again to use it.", n);
+        else if (id == I_BT_PAIR) snprintf(st_confirm_buf, sizeof st_confirm_buf, "Pair with %s?", n);
+        else snprintf(st_confirm_buf, sizeof st_confirm_buf, i >= 0 && btd[i].connected ? "Disconnect %s?" : "Connect to %s?", n);
+        return st_confirm_buf;
+    }
+    case I_BT_AGENT:
+        if (ag.kind == BA_CONFIRM) snprintf(st_confirm_buf, sizeof st_confirm_buf, "Confirm code %06u?\n%s · same code there?", ag.passkey, ag.dev);
+        else if (ag.kind == BA_AUTH) snprintf(st_confirm_buf, sizeof st_confirm_buf, "Let %s pair?\nThe device asks to pair.", ag.dev);
+        else snprintf(st_confirm_buf, sizeof st_confirm_buf, "Allow a service for %s?", ag.dev);
+        return st_confirm_buf;
     case I_ADB: return sy.adb_active || sy.adb_enabled ? "Turn ADB off?\nNeeds the sudo password." : "Turn ADB on?\nRoot shell over USB-C2 · sudo password";
     case I_REBOOT: return "Restart?\nRunning apps are closed.";
     case I_POWEROFF: return "Power off?\nRunning apps are closed.";
@@ -689,7 +844,10 @@ static void key_settings(int code, int repeat)
     if (st_preview) { st_preview = 0; return; }   // any key closes the picture preview
     if (ti_purpose) {   // text entry
         size_t n = strlen(ti_buf);
-        if (code == KEY_ESC) { memset(ti_buf, 0, sizeof ti_buf); ti_purpose = TI_NONE; su_pending = SU_NONE; return; }
+        if (code == KEY_ESC) {
+            if (ti_purpose == TI_BTPIN) bt_agent_answer(0, NULL);
+            memset(ti_buf, 0, sizeof ti_buf); ti_purpose = TI_NONE; su_pending = SU_NONE; return;
+        }
         if (code == KEY_TAB) { ti_show = !ti_show; return; }
         if (code == KEY_BACKSPACE) { if (n) ti_buf[n - 1] = 0; return; }
         if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_OK) {
@@ -706,6 +864,17 @@ static void key_settings(int code, int repeat)
             char pw[64];
             snprintf(pw, sizeof pw, "%s", ti_buf);
             memset(ti_buf, 0, sizeof ti_buf);
+            if (p == TI_BTNAME) {
+                if (n && bta.ok && !bt_load()) {
+                    sd_bus_error err = {0};
+                    if (sd.set_property(bt_bus, BT_DEST, bta.path, "org.bluez.Adapter1", "Alias", &err, "s", pw) >= 0) show_toast("Name changed");
+                    else show_toast("Name not changed");
+                    sd.error_free(&err);
+                    bt_refresh(); build_settings();
+                }
+                return;
+            }
+            if (p == TI_BTPIN) { bt_agent_answer(1, pw); memset(pw, 0, sizeof pw); return; }
             if (p == TI_SUDO) {
                 if (pw[0]) su_exec(pw); else ti_purpose = TI_SUDO;
                 memset(pw, 0, sizeof pw);
@@ -724,13 +893,14 @@ static void key_settings(int code, int repeat)
         return;
     }
     if (st_confirm) {
-        if (code == KEY_ESC) st_confirm = 0;
+        if (code == KEY_ESC) { if (st_confirm == I_BT_AGENT) bt_agent_answer(0, NULL); st_confirm = 0; }
         else if (code == KEY_Z || code == KEY_LEFT) st_confirm_sel = 0;
         else if (code == KEY_C || code == KEY_RIGHT) st_confirm_sel = 1;
         else if ((code == KEY_ENTER || code == KEY_KPENTER || code == KEY_OK) && !repeat && now_ms() - st_confirm_opened > 400) {
             int id = st_confirm;
             st_confirm = 0;
             if (st_confirm_sel) st_run(id);
+            else if (id == I_BT_AGENT) bt_agent_answer(0, NULL);
         }
         return;
     }
@@ -748,6 +918,11 @@ static void key_settings(int code, int repeat)
     case KEY_Z: case KEY_LEFT: if (r->type == SR_VALUE) st_change(r, -1); break;
     case KEY_C: case KEY_RIGHT: if (r->type == SR_VALUE) st_change(r, 1); break;
     case KEY_BACKSPACE:
+        if (r->id == I_BT_DEV && !repeat) {
+            snprintf(bt_sel_path, sizeof bt_sel_path, "%s", btd[r->arg].path);
+            st_confirm = I_BT_REMOVE; st_confirm_sel = 0; st_confirm_opened = now_ms();
+            break;
+        }
         if (r->id == I_FAVSLOT && !repeat) { g_cfg.fav[r->arg][0] = 0; cfg_save(); build_view(); build_settings(); }
         break;
     case KEY_ENTER: case KEY_KPENTER: case KEY_OK:
@@ -760,6 +935,11 @@ static void key_settings(int code, int repeat)
             else { ti_purpose = TI_PW; snprintf(ti_ssid, sizeof ti_ssid, "%s", w->ssid); ti_buf[0] = 0; ti_show = 0; }
         } else if (r->id == I_RESCAN) { st_busy("Scanning Wi-Fi …"); nm_scan(1); build_settings(); }
         else if (r->id == I_HIDDEN_JOIN) { ti_purpose = TI_HSSID; ti_buf[0] = 0; ti_show = 1; }
+        else if (r->id == I_BT_NAME) { ti_purpose = TI_BTNAME; snprintf(ti_buf, sizeof ti_buf, "%s", bta.alias); ti_show = 1; }
+        else if (r->id == I_BT_RESCAN) {
+            bt_simple(bta.path, "org.bluez.Adapter1", bta.discovering ? "StopDiscovery" : "StartDiscovery", NULL, NULL);
+            bt_refresh(); build_settings();
+        }
         else if (r->id == I_ETH && r->arg != 1) {
             char out[512];
             const char *a[] = {"--wait", "10", "dev", "connect", "eth0", NULL};
@@ -768,6 +948,7 @@ static void key_settings(int code, int repeat)
             build_settings();
         }
         else if (r->type == SR_ACTION) {
+            if (r->id == I_BT_DEV || r->id == I_BT_PAIR) snprintf(bt_sel_path, sizeof bt_sel_path, "%s", btd[r->arg].path);
             if (confirm_text(r->id)[0]) { st_confirm = r->id; st_confirm_arg = r->arg; st_confirm_sel = 0; st_confirm_opened = now_ms(); }
             else st_run(r->id);
         } else if (r->id == I_FAVSLOT) open_search(r->arg);   // pick an app for this slot
@@ -830,6 +1011,8 @@ static void draw_settings(void)
         char t[120];
         if (ti_purpose == TI_HSSID) snprintf(t, sizeof t, "Name of the hidden network");
         else if (ti_purpose == TI_SUDO) snprintf(t, sizeof t, "sudo password · %s", ti_ssid);
+        else if (ti_purpose == TI_BTNAME) snprintf(t, sizeof t, "Bluetooth name of this device");
+        else if (ti_purpose == TI_BTPIN) snprintf(t, sizeof t, "%s for %s", ag.kind == BA_PASSKEY ? "Code (digits)" : "PIN", ag.dev);
         else snprintf(t, sizeof t, "Password for %s", ti_ssid);
         gfx_text_fit(F_BOLD, 24, 64, t, 272, C_TEXT);
         gfx_rrect(24, 74, 272, 22, 6, C_TILE);
@@ -840,7 +1023,7 @@ static void draw_settings(void)
         else for (size_t i = 0; i < n && i < 40; i++) strcat(shown, "•");
         int w = gfx_text(F_INPUT, 30, 90, shown, C_TEXT);
         gfx_rect(31 + w, 78, 1, 14, C_ACCENT);
-        gfx_text_fit(F_SMALL, 24, 114, ti_purpose == TI_HPW ? "leave empty for an open network" : ti_purpose == TI_SUDO ? "not stored · TAB shows it" : ti_show ? "visible" : "hidden · TAB shows it", 272, C_MUTED);
+        gfx_text_fit(F_SMALL, 24, 114, ti_purpose == TI_HPW ? "leave empty for an open network" : ti_purpose == TI_SUDO ? "not stored · TAB shows it" : ti_purpose == TI_BTNAME ? "other devices see this name" : ti_purpose == TI_BTPIN ? "usually shown on the other device · ESC rejects" : ti_show ? "visible" : "hidden · TAB shows it", 272, C_MUTED);
     }
     if (st_confirm) {
         gfx_dim(0, HEAD_H, SCR_W, SCR_H - HEAD_H - HINT_H, 90);
@@ -871,7 +1054,10 @@ static void settings_hints(void)
         return;
     }
     srow_t *r = &st_rows[st_sel];
-    if (r->id == I_FAVSLOT) {
+    if (r->id == I_BT_DEV) {
+        const char *kt[] = {"F/X", "select", "OK", btd[r->arg].connected ? "disconnect" : "connect", "⌫", "remove", "ESC", "back"};
+        draw_hints4(kt, 4, NULL);
+    } else if (r->id == I_FAVSLOT) {
         const char *kt[] = {"F/X", "select", "Z/C", "move", "OK", "pick app", "ESC", "back"};
         draw_hints4(kt, 4, NULL);
     } else if (r->id == I_WALL || r->id == I_LOCKPIC) {
@@ -899,7 +1085,7 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH},
     {"System", P_SYSTEM, I_NONE}, {"Updates", P_UPDATES, I_UPD_CHECK}, {"Date and time", P_SYSTEM, I_NTP}, {"Network time (NTP)", P_SYSTEM, I_NTP},
     {"5 V on the EXT port", P_SYSTEM, I_EXT5V}, {"5 V on the Grove port", P_SYSTEM, I_GROVE5V},
-    {"ADB over USB", P_SYSTEM, I_ADB}, {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
+    {"ADB over USB", P_SYSTEM, I_ADB}, {"Bluetooth", P_BT, I_BT_POWER}, {"Pair Bluetooth devices", P_BT, I_BT_SCAN}, {"Bluetooth name", P_BT, I_BT_NAME}, {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
 #define NST_SEARCH ((int)(sizeof ST_SEARCH / sizeof *ST_SEARCH))
 
 static void open_setting_hit(int k)
@@ -907,7 +1093,7 @@ static void open_setting_hit(int k)
     open_settings(P_MAIN);
     int page = ST_SEARCH[k].page;
     if (page != P_MAIN) {
-        int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED ? P_NET
+        int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED || page == P_BT ? P_NET
                    : page == P_TIME || page == P_UPDATES || page == P_ADBINFO ? P_SYSTEM : P_MAIN;
         if (parent != P_MAIN) { st_go(parent); }
         st_go(page);

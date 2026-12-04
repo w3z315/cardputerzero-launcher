@@ -4,6 +4,7 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+- Settings → Network → Bluetooth: on/off, device name, visibility, paired devices (connect, disconnect, remove), search and pair with PIN or code confirmation. Every radio change asks first.
 - Settings → System: switch ADB over USB on and off (sudo password), with a page that explains what ADB opens up.
 - Settings → System → Updates: checks the preinstalled apps against their GitHub releases, lists old → new before anything installs, and starts the stock updater (no password needed for members of the sudo group).
 - Settings → System: date and time (network time on/off, set the time by hand), 5 V on the EXT and Grove ports, restart and power off. Changes that need root ask for the sudo password, which is not stored.

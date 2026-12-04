@@ -22,7 +22,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq faketime python3-pil
+          sudo apt-get install -y -qq faketime python3-pil python3-dbus python3-gi dbus
 
       - name: Build for the host
         run: make

@@ -41,7 +41,7 @@ All of these run on a Linux PC without a device. Run the first four before you s
 - Keep the zero-dependency rule. No LVGL, SDL, GLib, JSON libraries or new build systems. Ask in an issue before vendoring anything.
 - Match the surrounding style: compact, four spaces, `snprintf` into fixed buffers, comments that say why.
 - APPLaunch's config (`~/.config/cardputerzero/config.json`) is read, never written.
-- Test hooks are environment variables: `LAUNCHER_FB`, `LAUNCHER_KBD`, `LAUNCHER_ROOT`, `LAUNCHER_BACKLIGHT`, `LAUNCHER_SIM_BATTERY`, `LAUNCHER_NMCLI`, `LAUNCHER_SUDO`, `LAUNCHER_DPKG_QUERY`, `LAUNCHER_CLOCK_SCALE`, `LAUNCHER_DUMP_VIEW`, `LAUNCHER_DUMP_WALL`, `LAUNCHER_FAKEBIN` (directory with stand-ins for `systemctl` and `timedatectl`), `LAUNCHER_SYSROOT` (prefix for `/sys` paths). Prefer extending these over adding flags.
+- Test hooks are environment variables: `LAUNCHER_FB`, `LAUNCHER_KBD`, `LAUNCHER_ROOT`, `LAUNCHER_BACKLIGHT`, `LAUNCHER_SIM_BATTERY`, `LAUNCHER_NMCLI`, `LAUNCHER_SUDO`, `LAUNCHER_DPKG_QUERY`, `LAUNCHER_CLOCK_SCALE`, `LAUNCHER_DUMP_VIEW`, `LAUNCHER_DUMP_WALL`, `LAUNCHER_FAKEBIN` (directory with stand-ins for `systemctl` and `timedatectl`), `LAUNCHER_SYSROOT` (prefix for `/sys` paths), `LAUNCHER_BT_BUS=session` (BlueZ on the session bus, where `tools/fake_bluez.py` runs). Prefer extending these over adding flags.
 
 ## Be careful with
 
