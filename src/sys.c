@@ -104,7 +104,8 @@ int vol_sinks(audio_sink_t *out, int max)
     const char *a[] = {"status", NULL};
     if (max <= 0 || wp_run(a, buf, sizeof buf) != 0) return 0;
     int in_audio = 0, in_sinks = 0, n = 0;
-    for (char *l = strtok(buf, "\n"); l && n < max; l = strtok(NULL, "\n")) {
+    char *sp = NULL;
+    for (char *l = strtok_r(buf, "\n", &sp); l && n < max; l = strtok_r(NULL, "\n", &sp)) {
         if (!strncmp(l, "Audio", 5)) { in_audio = 1; in_sinks = 0; continue; }
         if (!strncmp(l, "Video", 5) || !strncmp(l, "Settings", 8)) { in_audio = 0; in_sinks = 0; continue; }
         if (!in_audio) continue;

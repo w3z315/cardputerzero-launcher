@@ -12,6 +12,7 @@
 #include <sys/utsname.h>
 #include <pwd.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -20,24 +21,303 @@
 static void st_run(int id);
 
 const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
-                                            "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
+                                            "Favourites", "Tabs & categories", "Edit category", "Assign apps",
+                                            "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
                                             "Saved networks", "System", "Updates", "Set the time", "Time zone", "ADB", "Bluetooth",
                                             "New devices", "Licences"};
 srow_t st_rows[600];   // Visibility and Categories list every app
 int st_n, st_page, st_sel;
 static int st_top;
-int st_confirm = 0, st_preview;   // confirm: row id waiting for "Ja"
+int st_confirm = 0, st_preview;   // confirm: row id waiting for "Yes"
 static int st_confirm_sel, st_confirm_arg;
 static char st_confirm_buf[160];
 int ti_purpose, ti_show;
 char ti_buf[64], ti_ssid[64];
+int g_no_preload;
+static int st_edit_cat;
 static netinfo_t nw_info;
-static int nw_info_ok;
+static int nw_eth = -1;
+static char nw_eth_str[64] = "–";
+static long long nw_info_ts, bt_ts, sy_ts, st_sound_ts, st_pics_ts;
+static unsigned nw_gen, sy_gen, st_sound_gen;
+static int st_vol = -1, st_muted;
 static long long st_confirm_opened;
 static char st_pics[24][256];
 static int st_npics;
 static audio_sink_t st_sinks[8];
 static int st_nsinks;
+
+// ---- background settings preloader (warms Sound, Look, System, Network while user is on P_MAIN) ----
+static pthread_mutex_t pl_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t pl_cv = PTHREAD_COND_INITIALIZER;
+static pthread_t pl_thr;
+static int pl_started, pl_running, pl_quit, pl_stage;   // stage: 1 sound, 2 pics, 3 system, 4 net
+
+static int scan_pictures_into(char out[24][256])
+{
+    int np = 0;
+    const char *home = getenv("HOME");
+    char dir[300];
+    snprintf(dir, sizeof dir, "%s/Pictures/Sperrbilder", home ? home : "/tmp");
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d)) && np < 24) {
+        size_t n = strlen(e->d_name);
+        if (n > 4 && !strcasecmp(e->d_name + n - 4, ".png")) {
+            char full[600];
+            int len = snprintf(full, sizeof full, "%s/%s", dir, e->d_name);
+            if (len > 0 && (size_t)len < 256) memcpy(out[np++], full, (size_t)len + 1);
+        }
+    }
+    if (d) closedir(d);
+    for (int i = 1; i < np; i++)
+        for (int j = i; j > 0 && strcmp(out[j - 1], out[j]) > 0; j--) {
+            char t[256]; memcpy(t, out[j], 256); memcpy(out[j], out[j - 1], 256); memcpy(out[j - 1], t, 256);
+        }
+    return np;
+}
+
+static void *preload_worker(void *arg)
+{
+    (void)arg;
+    // 1. Sound (wpctl)
+    pthread_mutex_lock(&pl_mu);
+    long long now = now_ms();
+    int do_snd = !pl_quit && (!st_sound_ts || now - st_sound_ts > 8000);
+    unsigned sg = st_sound_gen;
+    if (do_snd) pl_stage = 1;
+    pthread_mutex_unlock(&pl_mu);
+    if (do_snd) {
+        int lm = 0, lv = vol_get(&lm);
+        audio_sink_t ls[8];
+        int lns = vol_sinks(ls, 8);
+        pthread_mutex_lock(&pl_mu);
+        if (st_sound_gen == sg) {
+            st_vol = lv; st_muted = lm;
+            st_nsinks = lns;
+            if (lns > 0) memcpy(st_sinks, ls, sizeof ls[0] * (size_t)lns);
+            st_sound_ts = now_ms();
+        }
+        pl_stage = 0;
+        pthread_cond_broadcast(&pl_cv);
+        pthread_mutex_unlock(&pl_mu);
+    }
+    // 2. Pictures (filesystem)
+    pthread_mutex_lock(&pl_mu);
+    now = now_ms();
+    int do_pics = !pl_quit && (!st_pics_ts || now - st_pics_ts > 10000);
+    if (do_pics) pl_stage = 2;
+    pthread_mutex_unlock(&pl_mu);
+    if (do_pics) {
+        char lp[24][256];
+        int lnp = scan_pictures_into(lp);
+        pthread_mutex_lock(&pl_mu);
+        st_npics = lnp;
+        if (lnp > 0) memcpy(st_pics, lp, sizeof lp[0] * (size_t)lnp);
+        st_pics_ts = now_ms();
+        pl_stage = 0;
+        pthread_cond_broadcast(&pl_cv);
+        pthread_mutex_unlock(&pl_mu);
+    }
+    // 3. System (systemctl + timedatectl + sysfs)
+    pthread_mutex_lock(&pl_mu);
+    now = now_ms();
+    int do_sys = !pl_quit && (!sy_ts || now - sy_ts > 15000);
+    unsigned syg = sy_gen;
+    if (do_sys) pl_stage = 3;
+    pthread_mutex_unlock(&pl_mu);
+    if (do_sys) {
+        sysinfo_t lsy;
+        sys_fetch(&lsy);
+        pthread_mutex_lock(&pl_mu);
+        if (sy_gen == syg) { sy = lsy; sy_ts = now_ms(); }
+        pl_stage = 0;
+        pthread_cond_broadcast(&pl_cv);
+        pthread_mutex_unlock(&pl_mu);
+    }
+    // 4. Network (nmcli)
+    pthread_mutex_lock(&pl_mu);
+    now = now_ms();
+    int do_net = !pl_quit && (!nw_info_ts || now - nw_info_ts > 8000);
+    unsigned nwg = nw_gen;
+    if (do_net) pl_stage = 4;
+    pthread_mutex_unlock(&pl_mu);
+    if (do_net) {
+        netinfo_t lni;
+        char leth_s[64];
+        nm_info(&lni);
+        int leth = nm_eth_state(leth_s, sizeof leth_s);
+        pthread_mutex_lock(&pl_mu);
+        if (nw_gen == nwg) {
+            nw_info = lni;
+            nw_eth = leth;
+            snprintf(nw_eth_str, sizeof nw_eth_str, "%s", leth_s);
+            nw_info_ts = now_ms();
+        }
+        pl_stage = 0;
+        pthread_cond_broadcast(&pl_cv);
+        pthread_mutex_unlock(&pl_mu);
+    }
+    pthread_mutex_lock(&pl_mu);
+    pl_running = 0;
+    pl_stage = 0;
+    pthread_cond_broadcast(&pl_cv);
+    pthread_mutex_unlock(&pl_mu);
+    return NULL;
+}
+
+static void settings_preload_start(void)
+{
+    if (g_no_preload) return;
+    pthread_mutex_lock(&pl_mu);
+    if (pl_running) { pthread_mutex_unlock(&pl_mu); return; }
+    long long now = now_ms();
+    int need = (!st_sound_ts || now - st_sound_ts > 8000) || (!st_pics_ts || now - st_pics_ts > 10000) ||
+               (!sy_ts || now - sy_ts > 15000) || (!nw_info_ts || now - nw_info_ts > 8000);
+    if (!need) { pthread_mutex_unlock(&pl_mu); return; }
+    int join_old = pl_started;
+    if (join_old) pl_started = 0;
+    pthread_mutex_unlock(&pl_mu);
+    if (join_old) pthread_join(pl_thr, NULL);
+    pthread_mutex_lock(&pl_mu);
+    pl_quit = 0;
+    pl_running = 1;
+    if (pthread_create(&pl_thr, NULL, preload_worker, NULL) == 0) pl_started = 1;
+    else pl_running = 0;
+    pthread_mutex_unlock(&pl_mu);
+}
+
+int settings_preloading(void)
+{
+    pthread_mutex_lock(&pl_mu);
+    int r = pl_running;
+    pthread_mutex_unlock(&pl_mu);
+    return r;
+}
+
+void settings_preload_shutdown(void)
+{
+    pthread_mutex_lock(&pl_mu);
+    pl_quit = 1;
+    int started = pl_started;
+    pl_started = 0;
+    pthread_mutex_unlock(&pl_mu);
+    if (started) pthread_join(pl_thr, NULL);
+}
+
+void st_cache_sound(int vol, int muted)
+{
+    pthread_mutex_lock(&pl_mu);
+    st_sound_gen++;
+    st_vol = vol;
+    st_muted = muted;
+    if (st_sound_ts) st_sound_ts = now_ms();   // keep sinks valid if already fetched
+    pthread_mutex_unlock(&pl_mu);
+}
+
+static void st_ensure_sound(int force)
+{
+    pthread_mutex_lock(&pl_mu);
+    if (!force && st_sound_ts && now_ms() - st_sound_ts <= 8000) { pthread_mutex_unlock(&pl_mu); return; }
+    if (!force && pl_running && pl_stage == 1) {
+        pthread_mutex_unlock(&pl_mu);
+        st_loading(P_SOUND, "Loading audio …");
+        pthread_mutex_lock(&pl_mu);
+        while (pl_running && pl_stage == 1) pthread_cond_wait(&pl_cv, &pl_mu);
+        if (st_sound_ts && now_ms() - st_sound_ts <= 8000) { pthread_mutex_unlock(&pl_mu); return; }
+    }
+    pthread_mutex_unlock(&pl_mu);
+    if (!force) st_loading(P_SOUND, "Loading audio …");
+    int lm = 0, lv = vol_get(&lm);
+    audio_sink_t ls[8];
+    int lns = vol_sinks(ls, 8);
+    pthread_mutex_lock(&pl_mu);
+    st_sound_gen++;
+    st_vol = lv; st_muted = lm;
+    st_nsinks = lns;
+    if (lns > 0) memcpy(st_sinks, ls, sizeof ls[0] * (size_t)lns);
+    st_sound_ts = now_ms();
+    pthread_mutex_unlock(&pl_mu);
+    if (lv >= 0) g_audio_muted = lm;
+}
+
+static void st_ensure_pics(void)
+{
+    pthread_mutex_lock(&pl_mu);
+    if (st_pics_ts && now_ms() - st_pics_ts <= 10000) { pthread_mutex_unlock(&pl_mu); return; }
+    while (pl_running && pl_stage == 2) pthread_cond_wait(&pl_cv, &pl_mu);
+    if (st_pics_ts && now_ms() - st_pics_ts <= 10000) { pthread_mutex_unlock(&pl_mu); return; }
+    pthread_mutex_unlock(&pl_mu);
+    char lp[24][256];
+    int lnp = scan_pictures_into(lp);
+    pthread_mutex_lock(&pl_mu);
+    st_npics = lnp;
+    if (lnp > 0) memcpy(st_pics, lp, sizeof lp[0] * (size_t)lnp);
+    st_pics_ts = now_ms();
+    pthread_mutex_unlock(&pl_mu);
+}
+
+static void st_ensure_sys(int force)
+{
+    pthread_mutex_lock(&pl_mu);
+    if (!force && sy_ts && now_ms() - sy_ts <= 15000) { pthread_mutex_unlock(&pl_mu); return; }
+    if (!force && pl_running && pl_stage == 3) {
+        pthread_mutex_unlock(&pl_mu);
+        st_loading(P_SYSTEM, "Loading system …");
+        pthread_mutex_lock(&pl_mu);
+        while (pl_running && pl_stage == 3) pthread_cond_wait(&pl_cv, &pl_mu);
+        if (sy_ts && now_ms() - sy_ts <= 15000) { pthread_mutex_unlock(&pl_mu); hdr_status_refresh(); return; }
+    }
+    pthread_mutex_unlock(&pl_mu);
+    if (!force) st_loading(P_SYSTEM, "Loading system …");
+    sysinfo_t lsy;
+    sys_fetch(&lsy);
+    pthread_mutex_lock(&pl_mu);
+    sy_gen++;
+    sy = lsy;
+    sy_ts = now_ms();
+    pthread_mutex_unlock(&pl_mu);
+    hdr_status_refresh();
+}
+
+static void st_ensure_net(int force)
+{
+    pthread_mutex_lock(&pl_mu);
+    int net_fresh = !force && nw_info_ts && now_ms() - nw_info_ts <= 8000;
+    int bt_fresh = !force && bt_ts && now_ms() - bt_ts <= 5000;
+    if (net_fresh && bt_fresh) { pthread_mutex_unlock(&pl_mu); return; }
+    int wait_net = !force && !net_fresh && pl_running && pl_stage == 4;
+    pthread_mutex_unlock(&pl_mu);
+    if (!force && (!net_fresh || !bt_fresh)) st_loading(P_NET, "Loading network …");
+    if (wait_net) {
+        pthread_mutex_lock(&pl_mu);
+        while (pl_running && pl_stage == 4) pthread_cond_wait(&pl_cv, &pl_mu);
+        net_fresh = nw_info_ts && now_ms() - nw_info_ts <= 8000;
+        pthread_mutex_unlock(&pl_mu);
+    }
+    if (!net_fresh) {
+        netinfo_t lni;
+        char leth_s[64];
+        nm_info(&lni);
+        int leth = nm_eth_state(leth_s, sizeof leth_s);
+        pthread_mutex_lock(&pl_mu);
+        nw_gen++;
+        nw_info = lni;
+        nw_eth = leth;
+        snprintf(nw_eth_str, sizeof nw_eth_str, "%s", leth_s);
+        nw_info_ts = now_ms();
+        pthread_mutex_unlock(&pl_mu);
+    }
+    if (!bt_fresh) { bt_refresh(); bt_ts = now_ms(); }
+}
+
+static void st_ensure_bt(int page, int force)
+{
+    if (!force && bt_ts && now_ms() - bt_ts <= 5000) return;
+    if (!force) st_loading(page, "Loading Bluetooth …");
+    bt_refresh();
+    bt_ts = now_ms();
+}
 static const char *const TIMEZONES[] = {
     "Etc/UTC", "Europe/Berlin", "Europe/Vienna", "Europe/Zurich", "Europe/London",
     "Europe/Paris", "Europe/Amsterdam", "America/New_York", "America/Chicago",
@@ -72,29 +352,6 @@ static void st_para(const char *txt)   // a paragraph as text rows, wrapped to t
     if (line[0]) st_add(SR_TEXT, I_NONE, 0, line, NULL);
 }
 
-static void scan_pictures(void)   // ~/Pictures/Sperrbilder/*.png
-{
-    st_npics = 0;
-    const char *home = getenv("HOME");
-    char dir[300];
-    snprintf(dir, sizeof dir, "%s/Pictures/Sperrbilder", home ? home : "/tmp");
-    DIR *d = opendir(dir);
-    struct dirent *e;
-    while (d && (e = readdir(d)) && st_npics < 24) {
-        size_t n = strlen(e->d_name);
-        if (n > 4 && !strcasecmp(e->d_name + n - 4, ".png")) {
-            char full[600];
-            int len = snprintf(full, sizeof full, "%s/%s", dir, e->d_name);
-            if (len > 0 && (size_t)len < sizeof st_pics[0]) memcpy(st_pics[st_npics++], full, (size_t)len + 1);
-        }
-    }
-    if (d) closedir(d);
-    for (int i = 1; i < st_npics; i++)
-        for (int j = i; j > 0 && strcmp(st_pics[j - 1], st_pics[j]) > 0; j--) {
-            char t[256]; memcpy(t, st_pics[j], 256); memcpy(st_pics[j], st_pics[j - 1], 256); memcpy(st_pics[j - 1], t, 256);
-        }
-}
-
 static const char *pic_label(const char *v, char *buf, size_t cap)
 {
     if (!v[0] || !strcmp(v, "auto")) return "as lock screen";
@@ -108,7 +365,8 @@ static const char *pic_label(const char *v, char *buf, size_t cap)
 
 static const struct { const char *name; const char *hex; } ACCENTS[] = {
     {"from picture", ""}, {"Amber", "#FFB02E"}, {"Pink", "#FF5ABE"}, {"Cyan", "#3CDCFF"},
-    {"Magenta", "#FF3CC8"}, {"Green", "#5AE68C"}, {"Violet", "#A07CFF"}};
+    {"Magenta", "#FF3CC8"}, {"Green", "#5AE68C"}, {"Violet", "#A07CFF"},
+    {"Blue", "#5CA4FF"}, {"Red", "#FF5C6C"}, {"Ice", "#E6EEF8"}};
 #define NACCENTS ((int)(sizeof ACCENTS / sizeof *ACCENTS))
 static int accent_idx(void)
 {
@@ -135,8 +393,8 @@ void build_settings(void)
         st_add(SR_PAGE, I_PAGE, P_DISPLAY, "Display & lock", "Brightness, lock");
         st_add(SR_PAGE, I_PAGE, P_SOUND, "Sound", "Volume");
         st_add(SR_PAGE, I_PAGE, P_NET, "Network", "Wi-Fi, Ethernet, Bluetooth");
-        st_add(SR_PAGE, I_PAGE, P_LOOK, "Look", "Pictures, colour");
-        st_add(SR_PAGE, I_PAGE, P_APPS, "Apps", "Favourites, categories");
+        st_add(SR_PAGE, I_PAGE, P_LOOK, "Look", "Grid, theme, colour");
+        st_add(SR_PAGE, I_PAGE, P_APPS, "Apps", "Favourites, tabs, categories");
         st_add(SR_PAGE, I_PAGE, P_INFO, "Info", "Battery, storage");
         st_add(SR_PAGE, I_PAGE, P_SYSTEM, "System", "Updates, time, restart");
         st_add(SR_HEAD, I_NONE, 0, "More", NULL);
@@ -178,7 +436,6 @@ void build_settings(void)
         break;
     }
     case P_NET: {
-        if (!nw_info_ok) { nm_info(&nw_info); nw_info_ok = 1; }
         st_add(SR_HEAD, I_NONE, 0, "Wi-Fi", NULL);
         st_add(SR_VALUE, I_WIFI_ON, 0, "Wi-Fi", nw_info.wifi_on ? "on" : "off");
         st_add(SR_INFO, I_NONE, 0, "Connected to", nw_info.conn[0] ? nw_info.conn : "–");
@@ -190,10 +447,8 @@ void build_settings(void)
         st_add(SR_ACTION, I_HIDDEN_JOIN, 0, "Hidden network …", "enter SSID");
         if (nw_info.conn[0]) st_add(SR_ACTION, I_DISCONNECT, 0, "Disconnect …", nw_info.conn);
         st_add(SR_HEAD, I_NONE, 0, "Ethernet", NULL);
-        int eth = nm_eth_state(v, sizeof v);
-        st_add(SR_ACTION, I_ETH, eth, eth == 1 ? "Disconnect Ethernet …" : "Connect Ethernet", v);
+        st_add(SR_ACTION, I_ETH, nw_eth, nw_eth == 1 ? "Disconnect Ethernet …" : "Connect Ethernet", nw_eth_str);
         st_add(SR_HEAD, I_NONE, 0, "Bluetooth", NULL);
-        bt_refresh();
         if (!bta.ok) snprintf(v, sizeof v, "not available");
         else {
             int nc = 0;
@@ -206,7 +461,6 @@ void build_settings(void)
         break;
     }
     case P_BT: {
-        bt_refresh();
         if (!bta.ok) {
             st_add(SR_INFO, I_NONE, 0, "Bluetooth", bta.blocked ? "blocked by rfkill" : "no adapter / BlueZ missing");
             break;
@@ -232,7 +486,6 @@ void build_settings(void)
         break;
     }
     case P_BTSCAN: {
-        bt_refresh();
         st_add(SR_ACTION, I_BT_RESCAN, 0, bta.discovering ? "Searching …" : "Search again", bta.discovering ? "OK stops" : "");
         int n = 0;
         for (int i = 0; i < btd_n; i++) {
@@ -256,18 +509,14 @@ void build_settings(void)
         }
         break;
     case P_SAVED:
-        nm_load_saved();
         if (!nw_nsaved) st_add(SR_INFO, I_NONE, 0, "No saved Wi-Fi networks", "");
         for (int i = 0; i < nw_nsaved; i++) st_add(SR_ACTION, I_SAVED, i, nw_saved[i].ssid, "forget …");
         break;
     case P_SOUND: {
-        int muted = 0, vol = vol_get(&muted);
-        if (vol >= 0) g_audio_muted = muted;
-        st_nsinks = vol_sinks(st_sinks, (int)(sizeof st_sinks / sizeof *st_sinks));
-        if (vol < 0) snprintf(v, sizeof v, "not available");
-        else snprintf(v, sizeof v, "%d %%%s", vol, muted ? " (off)" : "");
+        if (st_vol < 0) snprintf(v, sizeof v, "not available");
+        else snprintf(v, sizeof v, "%d %%%s", st_vol, st_muted ? " (off)" : "");
         st_add(SR_VALUE, I_VOL, 0, "Volume", v);
-        st_add(SR_VALUE, I_MUTE, 0, "Sound", vol < 0 ? "–" : muted ? "off" : "on");
+        st_add(SR_VALUE, I_MUTE, 0, "Sound", st_vol < 0 ? "–" : st_muted ? "off" : "on");
         if (st_nsinks > 0) {
             const char *cur = st_sinks[0].name;
             for (int i = 0; i < st_nsinks; i++) if (st_sinks[i].active) { cur = st_sinks[i].name; break; }
@@ -276,22 +525,74 @@ void build_settings(void)
         st_add(SR_VALUE, I_SOUNDS, 0, "Lock and unlock sound", sounds_on() ? "on" : "off");
         break;
     }
-    case P_LOOK:
-        scan_pictures();
-        st_add(SR_VALUE, I_WALL, 0, "Background", pic_label(g_cfg.wallpaper, b, sizeof b));
-        st_add(SR_VALUE, I_LOCKPIC, 0, "Lock screen", !g_cfg.lockpic[0] || !strcmp(g_cfg.lockpic, "auto") ? "default" : pic_label(g_cfg.lockpic, b, sizeof b));
-        st_add(SR_VALUE, I_ACCENT, 0, "Accent colour", ACCENTS[accent_idx()].name);
+    case P_LOOK: {
+        static const char *const TSTYLE_L[4] = {"glass", "solid", "outline", "minimal"};
+        static const char *const TDIG_L[3] = {"always", "★ only", "off"};
+        static const char *const STAB_L[3] = {"★", "All", "last used"};
+        static const char *const WDIM_L[3] = {"normal", "dark", "darker"};
         st_add(SR_HEAD, I_NONE, 0, "Grid", NULL);
+        snprintf(v, sizeof v, "%d%s", grid_cols(), grid_cols() == 5 ? " (default)" : "");
+        st_add(SR_VALUE, I_COLS, 0, "Columns", v);
+        snprintf(v, sizeof v, "%d%s", grid_rows(), grid_rows() == 2 ? " (default)" : "");
+        st_add(SR_VALUE, I_ROWS, 0, "Rows", v);
+        st_add(SR_VALUE, I_TSTYLE, 0, "Tile style", TSTYLE_L[tile_style_mode()]);
+        st_add(SR_VALUE, I_TLABELS, 0, "Tile labels", tile_labels_mode() ? "selected only" : "always");
+        st_add(SR_VALUE, I_TDIGITS, 0, "Key numbers", TDIG_L[tile_digits_mode()]);
         st_add(SR_VALUE, I_SORT, 0, "Sort order", sort_mode() == 0 ? "A–Z" : sort_mode() == 1 ? "most used" : "recently used");
         st_add(SR_VALUE, I_FILL, 0, "Fill empty ★ slots", g_cfg.fill_favorites ? "on" : "off");
+        st_add(SR_VALUE, I_STARTTAB, 0, "Start tab", STAB_L[start_tab_mode()]);
+        st_add(SR_HEAD, I_NONE, 0, "Theme", NULL);
+        st_add(SR_VALUE, I_WALL, 0, "Background", pic_label(g_cfg.wallpaper, b, sizeof b));
+        st_add(SR_VALUE, I_WALLDIM, 0, "Background dim", WDIM_L[g_cfg.wall_dim >= 0 && g_cfg.wall_dim <= 2 ? g_cfg.wall_dim : 0]);
+        st_add(SR_VALUE, I_LOCKPIC, 0, "Lock screen", !g_cfg.lockpic[0] || !strcmp(g_cfg.lockpic, "auto") ? "default" : pic_label(g_cfg.lockpic, b, sizeof b));
+        st_add(SR_VALUE, I_ACCENT, 0, "Accent colour", ACCENTS[accent_idx()].name);
+        st_add(SR_HEAD, I_NONE, 0, "Reset", NULL);
+        st_add(SR_ACTION, I_RESET_LOOK, 0, "Reset look to defaults …", "");
         break;
+    }
     case P_APPS:
         st_add(SR_PAGE, I_PAGE, P_FAVS, "Arrange favourites", "10 slots");
+        snprintf(v, sizeof v, "%d categories", g_cat_n);
+        st_add(SR_PAGE, I_PAGE, P_TABS, "Tabs & categories", v);
         st_add(SR_PAGE, I_PAGE, P_HIDDEN, "Visibility", "hide and unhide");
         st_add(SR_PAGE, I_PAGE, P_CATS, "Categories", "per app");
         st_add(SR_HEAD, I_NONE, 0, "Reset", NULL);
         st_add(SR_ACTION, I_RESET_PICKS, 0, "Clear learned search", "");
         st_add(SR_ACTION, I_RESET_COUNTS, 0, "Clear usage counters", "");
+        break;
+    case P_TABS:
+        if (g_cat_n < CAT_MAX) st_add(SR_ACTION, I_TAB_ADD, 0, "+ Add category …", "");
+        st_add(SR_HEAD, I_NONE, 0, "Categories", NULL);
+        for (int c = 0; c < g_cat_n; c++) {
+            int cnt = 0;
+            for (int i = 0; i < g_napps; i++) if (g_apps[i].cat == c) cnt++;
+            const char *vs = g_cat_vis[c] == CAT_VIS_HIDDEN ? "hidden · " : g_cat_vis[c] == CAT_VIS_ALWAYS ? "pinned · " : "";
+            snprintf(v, sizeof v, "%s%d app%s", vs, cnt, cnt == 1 ? "" : "s");
+            st_add(SR_PAGE, I_TAB_OPEN, c, g_cat_names[c], v);
+        }
+        st_add(SR_HEAD, I_NONE, 0, "Reset", NULL);
+        st_add(SR_ACTION, I_TAB_RESET, 0, "Reset default tabs …", "");
+        break;
+    case P_TAB_EDIT: {
+        if (st_edit_cat < 0 || st_edit_cat >= g_cat_n) st_edit_cat = 0;
+        int cnt = 0;
+        for (int i = 0; i < g_napps; i++) if (g_apps[i].cat == st_edit_cat) cnt++;
+        st_add(SR_ACTION, I_TAB_RENAME, st_edit_cat, "Rename …", g_cat_names[st_edit_cat]);
+        static const char *const VIS_L[3] = {"auto", "always", "hidden"};
+        st_add(SR_VALUE, I_TAB_VIS, st_edit_cat, "Show in header", VIS_L[g_cat_vis[st_edit_cat] % 3]);
+        snprintf(v, sizeof v, "%d of %d", st_edit_cat + 1, g_cat_n);
+        st_add(SR_VALUE, I_TAB_POS, st_edit_cat, "Tab position", v);
+        snprintf(v, sizeof v, "%d app%s", cnt, cnt == 1 ? "" : "s");
+        st_add(SR_PAGE, I_PAGE, P_TAB_APPS, "Assign apps", v);
+        if (g_cat_n > 1) st_add(SR_ACTION, I_TAB_DEL, st_edit_cat, "Delete category …", "");
+        break;
+    }
+    case P_TAB_APPS:
+        if (st_edit_cat < 0 || st_edit_cat >= g_cat_n) st_edit_cat = 0;
+        for (int i = 0; i < g_napps; i++) {
+            int in = g_apps[i].cat == st_edit_cat;
+            st_add(SR_VALUE, I_TAB_APP, i, g_apps[i].name, in ? "✓ in tab" : cat_name(g_apps[i].cat));
+        }
         break;
     case P_FAVS:
         for (int i = 0; i < FAV_SLOTS; i++) {
@@ -306,7 +607,7 @@ void build_settings(void)
             st_add(SR_VALUE, I_HIDE, i, g_apps[i].name, app_hidden(&g_apps[i]) ? "hidden" : "visible");
         break;
     case P_CATS:
-        for (int i = 0; i < g_napps; i++) st_add(SR_VALUE, I_CAT, i, g_apps[i].name, CAT_NAMES[g_apps[i].cat]);
+        for (int i = 0; i < g_napps; i++) st_add(SR_VALUE, I_CAT, i, g_apps[i].name, cat_name(g_apps[i].cat));
         break;
     case P_SYSTEM: {
         if (!sy.ok) sys_refresh();
@@ -534,6 +835,8 @@ int settings_tick(void)
         long long now = now_ms();
         if (now < next) return 0;
         next = now + 1500;
+        bt_refresh();
+        bt_ts = now;
         build_settings();
         return 1;
     }
@@ -570,15 +873,20 @@ void open_settings(int page)
     screen_top()->page = page;
     st_page = page; st_sel = 0; st_top = 0; st_confirm = 0; st_preview = 0;
     build_settings();
+    if (page == P_MAIN) settings_preload_start();
 }
 
 void st_go(int page)
 {
-    if (page == P_WIFI) { st_busy("Scanning Wi-Fi …"); nm_scan(1); }
-    if (page == P_NET) nw_info_ok = 0;
-    if (page == P_SYSTEM) sys_refresh();
-    if (page == P_UPDATES) upd_load();
-    if (page == P_TIME) { time_t t = time(NULL); localtime_r(&t, &st_tm); st_tm.tm_sec = 0; }
+    if (page == P_SOUND) st_ensure_sound(0);
+    else if (page == P_LOOK) st_ensure_pics();
+    else if (page == P_NET) st_ensure_net(0);
+    else if (page == P_BT || page == P_BTSCAN) st_ensure_bt(page, 0);
+    else if (page == P_WIFI) { st_loading(P_WIFI, "Scanning Wi-Fi …"); nm_scan(1); }
+    else if (page == P_SAVED) { st_loading(P_SAVED, "Loading saved networks …"); nm_load_saved(); }
+    else if (page == P_SYSTEM) st_ensure_sys(0);
+    else if (page == P_UPDATES && !upd_loaded) { st_loading(P_UPDATES, "Loading updates …"); upd_load(); }
+    else if (page == P_TIME) { time_t t = time(NULL); localtime_r(&t, &st_tm); st_tm.tm_sec = 0; }
     screen_t *s = screen_top();   // where to come back to
     s->sel = st_sel; s->row = st_rows[st_sel].id * 1000 + st_rows[st_sel].arg;
     screen_push(S_SETTINGS);
@@ -657,6 +965,7 @@ static void st_change(srow_t *r, int dir)
         if (v < 0) show_toast("Volume not available (wpctl)");
         else {
             g_audio_muted = muted;
+            st_cache_sound(v, muted);
             if (sounds_on()) play_sound("select.mp3");   // hear the new level right away
         }
         build_settings();
@@ -664,7 +973,8 @@ static void st_change(srow_t *r, int dir)
     }
     case I_MUTE: {
         int muted = 0;
-        if (vol_toggle_mute(&muted) >= 0) g_audio_muted = muted;
+        int v = vol_toggle_mute(&muted);
+        if (v >= 0) { g_audio_muted = muted; st_cache_sound(v, muted); }
         build_settings();
         return;
     }
@@ -678,6 +988,8 @@ static void st_change(srow_t *r, int dir)
             char m[96];
             snprintf(m, sizeof m, "Output: %.60s", st_sinks[nxt].name);
             show_toast(m);
+            for (int i = 0; i < st_nsinks; i++) st_sinks[i].active = (i == nxt);
+            st_sound_ts = now_ms();
         }
         build_settings();
         return;
@@ -739,7 +1051,48 @@ static void st_change(srow_t *r, int dir)
     case I_ACCENT: {
         int i = (accent_idx() + NACCENTS + dir) % NACCENTS;
         snprintf(g_cfg.accent, sizeof g_cfg.accent, "%s", ACCENTS[i].hex);
-        wall_load(g_cfg.wallpaper, g_cfg.accent);   // "aus dem Bild" takes it from the background again
+        wall_set_accent(g_cfg.accent);   // instant: uses cached auto accent, no PNG reload
+        break;
+    }
+    case I_WALLDIM: {
+        int d = (g_cfg.wall_dim + 3 + dir) % 3;
+        g_cfg.wall_dim = d;
+        wall_set_dim(d);
+        break;
+    }
+    case I_COLS: {
+        static const int o[] = {2, 3, 4, 5, 6};
+        int c = step_in(o, 5, grid_cols(), dir);
+        g_cfg.grid_cols = c == 5 ? 0 : c;
+        break;
+    }
+    case I_ROWS: {
+        static const int o[] = {1, 2, 3};
+        int rw = step_in(o, 3, grid_rows(), dir);
+        g_cfg.grid_rows = rw == 2 ? 0 : rw;
+        break;
+    }
+    case I_TSTYLE: {
+        static const char *const k[4] = {"glass", "solid", "outline", "minimal"};
+        int i = (tile_style_mode() + 4 + dir) % 4;
+        snprintf(g_cfg.tile_style, sizeof g_cfg.tile_style, "%s", i == 0 ? "" : k[i]);
+        break;
+    }
+    case I_TLABELS: {
+        int i = (tile_labels_mode() + 2 + dir) % 2;
+        snprintf(g_cfg.tile_labels, sizeof g_cfg.tile_labels, "%s", i ? "selected" : "");
+        break;
+    }
+    case I_TDIGITS: {
+        static const char *const k[3] = {"", "fav", "off"};
+        int i = (tile_digits_mode() + 3 + dir) % 3;
+        snprintf(g_cfg.tile_digits, sizeof g_cfg.tile_digits, "%s", k[i]);
+        break;
+    }
+    case I_STARTTAB: {
+        static const char *const k[3] = {"", "all", "last"};
+        int i = (start_tab_mode() + 3 + dir) % 3;
+        snprintf(g_cfg.start_tab, sizeof g_cfg.start_tab, "%s", k[i]);
         break;
     }
     case I_SORT: snprintf(g_cfg.sort, sizeof g_cfg.sort, "%s", SORT_KEY[(sort_mode() + 3 + dir) % 3]); break;
@@ -754,6 +1107,27 @@ static void st_change(srow_t *r, int dir)
     }
     case I_HIDE: app_toggle_hidden(&g_apps[r->arg]); break;
     case I_CAT: cfg_set_cat(&g_apps[r->arg], g_apps[r->arg].cat + dir); break;
+    case I_TAB_VIS:
+        if (r->arg >= 0 && r->arg < g_cat_n) g_cat_vis[r->arg] = (unsigned char)((g_cat_vis[r->arg] + 3 + dir) % 3);
+        break;
+    case I_TAB_POS: {
+        int to = st_edit_cat + dir;
+        if (to < 0 || to >= g_cat_n) return;
+        cat_move(st_edit_cat, dir);
+        st_edit_cat = to;
+        break;
+    }
+    case I_TAB_APP: {
+        app_t *a = &g_apps[r->arg];
+        if (a->cat == st_edit_cat) {
+            int fb = a->cat_default != st_edit_cat && a->cat_default >= 0 && a->cat_default < g_cat_n ? a->cat_default
+                   : (st_edit_cat + 1) % g_cat_n;
+            a->cat = fb;
+        } else {
+            a->cat = st_edit_cat;
+        }
+        break;
+    }
     default: return;
     }
     cfg_save();
@@ -763,10 +1137,27 @@ static void st_change(srow_t *r, int dir)
 
 void st_busy(const char *what)   // show what is happening while a command runs
 {
+    if (!fb_mem) return;
     render(now_ms());
     gfx_rrect(60, 64, 200, 40, 10, C_HEAD);
     gfx_rrect_stroke(60, 64, 200, 40, 10, 1.5f, C_ACCENT);
     gfx_text_center(F_BOLD, 160, 89, what, C_TEXT);
+    fb_present();
+}
+
+void st_loading(int page, const char *what)   // instant target-page loading screen before uncached fetch
+{
+    if (!fb_mem) return;
+    if (g_has_wall) wall_blit(); else gfx_clear(C_BG);
+    draw_header();
+    if (g_has_wall) gfx_rect_a(0, HEAD_H, SCR_W, SCR_H - HEAD_H - HINT_H, C_BG, 200);
+    char title[96];
+    snprintf(title, sizeof title, "Settings › %s", page >= 0 && page < P_N ? PAGE_TITLE[page] : "");
+    gfx_text_fit(F_BOLD, 8, 33, title, 300, C_ACCENT);
+    gfx_rrect(56, 68, 208, 36, 9, C_HEAD);
+    gfx_rrect_stroke(56, 68, 208, 36, 9, 1.5f, C_ACCENT);
+    gfx_text_center(F_BOLD, 160, 91, what, C_TEXT);
+    draw_hints(NULL, NULL, NULL, NULL, NULL, NULL, "Loading …");
     fb_present();
 }
 
@@ -782,7 +1173,7 @@ static void wifi_connect(const char *ssid_in, const char *pw, int hidden)
         snprintf(ti_ssid, sizeof ti_ssid, "%s", ssid);
         ti_buf[0] = 0; ti_show = 0;
     }
-    nw_info_ok = 0;
+    st_ensure_net(1);
     nm_scan(0);
     build_settings();
 }
@@ -794,33 +1185,34 @@ static void st_run(int id)   // actions after confirmation (or without one)
     case I_WIFI_ON: {
         const char *a[] = {"radio", "wifi", nw_info.wifi_on ? "off" : "on", NULL};
         if (nm_run(a, out, sizeof out, 10000)) show_toast("Wi-Fi switch denied (polkit?)");
-        nw_info_ok = 0; build_settings(); break;
+        st_ensure_net(1); build_settings(); break;
     }
     case I_DISCONNECT: {
         const char *a[] = {"dev", "disconnect", "wlan0", NULL};
         st_busy("Disconnecting …");
         show_toast(nm_run(a, out, sizeof out, 15000) ? "Disconnect failed" : "Wi-Fi disconnected");
-        nw_info_ok = 0; build_settings(); break;
+        st_ensure_net(1); build_settings(); break;
     }
     case I_SAVED: {
         const char *a[] = {"con", "delete", "uuid", nw_saved[st_confirm_arg].uuid, NULL};
         show_toast(nm_run(a, out, sizeof out, 10000) ? "Forget failed" : "Network forgotten");
+        nm_load_saved();
         build_settings(); break;
     }
     case I_ETH: {
         const char *a[] = {"--wait", "10", "dev", "disconnect", "eth0", NULL};
         st_busy("Disconnecting …");
         show_toast(nm_run(a, out, sizeof out, 15000) ? "Ethernet: error" : "Ethernet disconnected");
-        build_settings(); break;
+        st_ensure_net(1); build_settings(); break;
     }
     case I_LOCKNOW: lock_now(); break;
     case I_EXT5V: case I_GROVE5V: {
         int on = id == I_EXT5V ? sy.ext5v : sy.grove5v;
         if (led_set(id == I_EXT5V ? "ext_5v_out" : "grove_5v_out", !on)) show_toast("Not allowed (gpio group?)");
         else show_toast(id == I_EXT5V ? (on ? "EXT 5 V off" : "EXT 5 V on") : (on ? "Grove 5 V off" : "Grove 5 V on"));
-        sys_refresh(); build_settings(); break;
+        st_ensure_sys(1); build_settings(); break;
     }
-    case I_NTP: su_start(sy.ntp ? SU_NTP_OFF : SU_NTP_ON); break;
+    case I_NTP: su_start(sy.ntp ? SU_NTP_OFF : SU_NTP_ON); sy_ts = now_ms(); break;
     case I_BT_POWER:
         if (!bta.powered && bta.blocked == 1) {   // soft block: lift it first, as APPLaunch does
             const char *ra[] = {"unblock", "bluetooth", NULL};
@@ -829,29 +1221,29 @@ static void st_run(int id)   // actions after confirmation (or without one)
         }
         if (bta.blocked == 2) { show_toast("Bluetooth blocked by a switch"); break; }
         if (!bt_set("Powered", !bta.powered)) show_toast(bta.powered ? "Bluetooth off" : "Bluetooth on");
-        bt_refresh(); build_settings(); break;
+        st_ensure_bt(st_page, 1); build_settings(); break;
     case I_BT_DISC:
         if (!bta.discoverable) bt_agent_register();   // phones may pair right away
         if (!bt_set("Discoverable", !bta.discoverable)) show_toast(bta.discoverable ? "Not visible" : "Visible to others");
-        bt_refresh(); build_settings(); break;
+        st_ensure_bt(st_page, 1); build_settings(); break;
     case I_BT_RESET:
         st_busy("Restarting Bluetooth …");
         bt_set("Powered", 0); usleep(800000); bt_set("Powered", 1);
         show_toast("Bluetooth restarted");
-        bt_refresh(); build_settings(); break;
+        st_ensure_bt(st_page, 1); build_settings(); break;
     case I_BT_DEV: {
         int i = bt_sel();
         if (i < 0) break;
         if (btd[i].connected) {
             if (!bt_simple(btd[i].path, "org.bluez.Device1", "Disconnect", NULL, NULL)) show_toast("Disconnected");
         } else if (!bt_async(btd[i].path, "Connect", "Connect", 35000000ULL)) show_toast("Connecting …");
-        bt_refresh(); build_settings(); break;
+        st_ensure_bt(st_page, 1); build_settings(); break;
     }
     case I_BT_REMOVE: {
         int i = bt_sel();
         if (i < 0) break;
         if (!bt_simple(bta.path, "org.bluez.Adapter1", "RemoveDevice", "o", btd[i].path)) show_toast("Device removed");
-        bt_refresh(); build_settings(); break;
+        st_ensure_bt(st_page, 1); build_settings(); break;
     }
     case I_BT_SCAN:
         if (!bt_simple(bta.path, "org.bluez.Adapter1", "StartDiscovery", NULL, NULL)) st_go(P_BTSCAN);
@@ -864,12 +1256,13 @@ static void st_run(int id)   // actions after confirmation (or without one)
         build_settings(); break;
     }
     case I_BT_AGENT: bt_agent_answer(1, NULL); break;
-    case I_ADB: su_start(sy.adb_active || sy.adb_enabled ? SU_ADB_OFF : SU_ADB_ON); break;
-    case I_TAPPLY: su_start(SU_SETTIME); break;
+    case I_ADB: su_start(sy.adb_active || sy.adb_enabled ? SU_ADB_OFF : SU_ADB_ON); sy_ts = now_ms(); break;
+    case I_TAPPLY: su_start(SU_SETTIME); sy_ts = now_ms(); break;
     case I_TZ:
         if (st_confirm_arg >= 0 && st_confirm_arg < NTIMEZONES) {
             snprintf(st_tz_pick, sizeof st_tz_pick, "%s", TIMEZONES[st_confirm_arg]);
             su_start(SU_SETTZ);
+            sy_ts = now_ms();
         }
         break;
     case I_UPD_CHECK: upd_check(); build_settings(); break;
@@ -892,6 +1285,32 @@ static void st_run(int id)   // actions after confirmation (or without one)
     case I_RESET_COUNTS:
         for (int i = 0; i < g_napps; i++) { g_apps[i].count = 0; g_apps[i].last_used = 0; }
         cfg_save(); build_view(); show_toast("Usage counters cleared"); break;
+    case I_RESET_LOOK:
+        g_cfg.grid_cols = 0; g_cfg.grid_rows = 0;
+        g_cfg.tile_style[0] = 0; g_cfg.tile_labels[0] = 0; g_cfg.tile_digits[0] = 0;
+        g_cfg.start_tab[0] = 0; g_cfg.wall_dim = 0;
+        g_cfg.accent[0] = 0; snprintf(g_cfg.wallpaper, sizeof g_cfg.wallpaper, "auto");
+        snprintf(g_cfg.lockpic, sizeof g_cfg.lockpic, "auto");
+        g_cfg.fill_favorites = 1; snprintf(g_cfg.sort, sizeof g_cfg.sort, "az");
+        wall_load(g_cfg.wallpaper, g_cfg.accent);
+        wall_set_dim(0);
+        lock_load(g_cfg.lockpic);
+        cfg_save(); build_view(); build_settings();
+        show_toast("Look reset to defaults");
+        break;
+    case I_TAB_DEL:
+        if (!cat_delete(st_edit_cat)) {
+            cfg_save(); build_view();
+            show_toast("Category deleted");
+            st_back();
+        }
+        break;
+    case I_TAB_RESET:
+        cat_reset_defaults();
+        tab = TAB_FAV;
+        build_view(); build_settings();
+        show_toast("Default tabs restored");
+        break;
     }
 }
 
@@ -904,6 +1323,9 @@ static const char *confirm_text(int id)
     case I_ETH: return "Disconnect Ethernet?";
     case I_RESET_PICKS: return "Clear learned search?";
     case I_RESET_COUNTS: return "Clear usage counters?\n“Recently used” restarts too.";
+    case I_RESET_LOOK: return "Reset look to defaults?\n5 × 2 grid, glass tiles, default theme.";
+    case I_TAB_DEL: snprintf(st_confirm_buf, sizeof st_confirm_buf, "Delete “%s”?\nApps move to another category.", cat_name(st_edit_cat)); return st_confirm_buf;
+    case I_TAB_RESET: return "Reset tabs to defaults?\nRestores Radio, Tools, Games, System.";
     case I_NTP: return sy.ntp ? "Turn network time off?\nThen set it by hand · sudo password" : "Turn network time on?\nNeeds the sudo password.";
     case I_EXT5V: return sy.ext5v ? "Turn off 5 V on the EXT port?\nA connected cap loses power." : "Turn on 5 V on the EXT port?\nOnly with a matching cap or device.";
     case I_GROVE5V: return sy.grove5v ? "Turn off 5 V on the Grove port?\nA Grove device loses power." : "Turn on 5 V on the Grove port?\nOnly with a matching Grove device.";
@@ -963,7 +1385,24 @@ void key_settings(int code, int repeat)
             snprintf(pw, sizeof pw, "%s", ti_buf);
             explicit_bzero(ti_buf, sizeof ti_buf);
             if (p == TI_BTNAME) {
-                if (n && bta.ok && !bt_set_alias(pw)) { bt_refresh(); build_settings(); }
+                if (n && bta.ok && !bt_set_alias(pw)) { st_ensure_bt(st_page, 1); build_settings(); }
+                return;
+            }
+            if (p == TI_CAT_ADD) {
+                int idx = cat_add(pw);
+                if (idx < 0) show_toast("Name empty, duplicate or limit reached");
+                else {
+                    cfg_save();
+                    st_edit_cat = idx;
+                    build_settings();
+                    st_go(P_TAB_EDIT);
+                    show_toast("Category added · assign apps");
+                }
+                return;
+            }
+            if (p == TI_CAT_RENAME) {
+                if (cat_rename(st_edit_cat, pw)) show_toast("Name empty or already used");
+                else { cfg_save(); build_view(); build_settings(); show_toast("Category renamed"); }
                 return;
             }
             if (p == TI_BTPIN) { bt_agent_answer(1, pw); explicit_bzero(pw, sizeof pw); return; }
@@ -977,7 +1416,8 @@ void key_settings(int code, int repeat)
             return;
         }
         int ch = key_char_shift(code, g_shift);
-        if (ch && n + 1 < sizeof ti_buf && (ch != ' ' || ti_purpose == TI_HSSID || n)) {
+        size_t maxn = (ti_purpose == TI_CAT_ADD || ti_purpose == TI_CAT_RENAME) ? 16 : sizeof ti_buf - 1;
+        if (ch && n < maxn && (ch != ' ' || ti_purpose == TI_HSSID || n)) {
             ti_buf[n] = (char)ch; ti_buf[n + 1] = 0;
         }
         return;
@@ -1017,7 +1457,10 @@ void key_settings(int code, int repeat)
         break;
     case KEY_ENTER: case KEY_KPENTER: case KEY_OK:
         if (repeat) break;
-        if (r->type == SR_PAGE) st_go(r->arg);
+        if (r->id == I_TAB_OPEN) { st_edit_cat = r->arg; st_go(P_TAB_EDIT); }
+        else if (r->type == SR_PAGE) st_go(r->arg);
+        else if (r->id == I_TAB_ADD) { ti_purpose = TI_CAT_ADD; ti_buf[0] = 0; ti_show = 1; }
+        else if (r->id == I_TAB_RENAME) { ti_purpose = TI_CAT_RENAME; snprintf(ti_buf, sizeof ti_buf, "%s", cat_name(st_edit_cat)); ti_show = 1; }
         else if (r->id == I_WIFI_NET) {
             wifi_t *w = &nw_list[r->arg];
             if (w->inuse) show_toast("Already connected");
@@ -1028,14 +1471,14 @@ void key_settings(int code, int repeat)
         else if (r->id == I_BT_NAME) { ti_purpose = TI_BTNAME; snprintf(ti_buf, sizeof ti_buf, "%s", bta.alias); ti_show = 1; }
         else if (r->id == I_BT_RESCAN) {
             bt_simple(bta.path, "org.bluez.Adapter1", bta.discovering ? "StopDiscovery" : "StartDiscovery", NULL, NULL);
-            bt_refresh(); build_settings();
+            st_ensure_bt(st_page, 1); build_settings();
         }
         else if (r->id == I_ETH && r->arg != 1) {
             char out[512];
             const char *a[] = {"--wait", "10", "dev", "connect", "eth0", NULL};
             st_busy("Connecting …");
             show_toast(nm_run(a, out, sizeof out, 15000) ? "Ethernet: no cable or error" : "Ethernet connected");
-            build_settings();
+            st_ensure_net(1); build_settings();
         }
         else if (r->type == SR_ACTION) {
             if (r->id == I_BT_DEV || r->id == I_BT_PAIR) snprintf(bt_sel_path, sizeof bt_sel_path, "%s", btd[r->arg].path);
@@ -1043,6 +1486,9 @@ void key_settings(int code, int repeat)
             else st_run(r->id);
         } else if (r->id == I_FAVSLOT) open_search(r->arg);   // pick an app for this slot
         else if (r->id == I_WALL || r->id == I_LOCKPIC) st_preview = r->id;
+        else if (r->id == I_WALLDIM) st_preview = I_WALL;
+        else if (r->id == I_COLS || r->id == I_ROWS || r->id == I_TSTYLE || r->id == I_TLABELS || r->id == I_TDIGITS || r->id == I_ACCENT)
+            st_preview = I_GRID_PREVIEW;
         else if (r->type == SR_VALUE) st_change(r, 1);
         break;
     }
@@ -1055,6 +1501,12 @@ void key_settings(int code, int repeat)
 void draw_settings(void)
 {
     if (st_preview == I_LOCKPIC) { render_lock(); return; }
+    if (st_preview == I_GRID_PREVIEW) {
+        if (g_has_wall) wall_blit(); else gfx_clear(C_BG);
+        draw_header();
+        draw_grid();
+        return;
+    }
     if (st_preview == I_WALL) {   // the background alone, as the grid sits on it
         if (g_has_wall) wall_blit(); else gfx_clear(C_BG);
         draw_header();
@@ -1066,6 +1518,8 @@ void draw_settings(void)
     char title[96];
     if (st_page == P_MAIN) snprintf(title, sizeof title, "Settings");
     else if (st_page == P_FAVS) snprintf(title, sizeof title, "Settings › Favourites  (⌫ clears)");
+    else if (st_page == P_TAB_EDIT) snprintf(title, sizeof title, "Settings › %s", cat_name(st_edit_cat));
+    else if (st_page == P_TAB_APPS) snprintf(title, sizeof title, "Settings › Apps in %s", cat_name(st_edit_cat));
     else snprintf(title, sizeof title, "Settings › %s", PAGE_TITLE[st_page]);
     gfx_text_fit(F_BOLD, 8, 33, title, 300, C_ACCENT);
     for (int i = st_top, row = 0; i < st_n && row < 7; i++, row++) {
@@ -1102,6 +1556,8 @@ void draw_settings(void)
         if (ti_purpose == TI_HSSID) snprintf(t, sizeof t, "Name of the hidden network");
         else if (ti_purpose == TI_SUDO) snprintf(t, sizeof t, "sudo password · %s", ti_ssid);
         else if (ti_purpose == TI_BTNAME) snprintf(t, sizeof t, "Bluetooth name of this device");
+        else if (ti_purpose == TI_CAT_ADD) snprintf(t, sizeof t, "New category / tab name");
+        else if (ti_purpose == TI_CAT_RENAME) snprintf(t, sizeof t, "Rename category “%s”", cat_name(st_edit_cat));
         else if (ti_purpose == TI_BTPIN) snprintf(t, sizeof t, "%s for %s", ag.kind == BA_PASSKEY ? "Code (digits)" : "PIN", ag.dev);
         else snprintf(t, sizeof t, "Password for %s", ti_ssid);
         gfx_text_fit(F_BOLD, 24, 64, t, 272, C_TEXT);
@@ -1113,7 +1569,13 @@ void draw_settings(void)
         else for (size_t i = 0; i < n && i < 40; i++) strcat(shown, "•");
         int w = gfx_text(F_INPUT, 30, 90, shown, C_TEXT);
         gfx_rect(31 + w, 78, 1, 14, C_ACCENT);
-        gfx_text_fit(F_SMALL, 24, 114, ti_purpose == TI_HPW ? "leave empty for an open network" : ti_purpose == TI_SUDO ? "not stored · TAB shows it" : ti_purpose == TI_BTNAME ? "other devices see this name" : ti_purpose == TI_BTPIN ? "usually shown on the other device · ESC rejects" : ti_show ? "visible" : "hidden · TAB shows it", 272, C_MUTED);
+        gfx_text_fit(F_SMALL, 24, 114,
+                     ti_purpose == TI_HPW ? "leave empty for an open network"
+                     : ti_purpose == TI_SUDO ? "not stored · TAB shows it"
+                     : ti_purpose == TI_BTNAME ? "other devices see this name"
+                     : (ti_purpose == TI_CAT_ADD || ti_purpose == TI_CAT_RENAME) ? "up to 16 characters · appears in the tab bar"
+                     : ti_purpose == TI_BTPIN ? "usually shown on the other device · ESC rejects"
+                     : ti_show ? "visible" : "hidden · TAB shows it", 272, C_MUTED);
     }
     if (st_confirm) {
         gfx_dim(0, HEAD_H, SCR_W, SCR_H - HEAD_H - HINT_H, 90);
@@ -1150,8 +1612,12 @@ void settings_hints(void)
     } else if (r->id == I_FAVSLOT) {
         const char *kt[] = {"F/X", "select", "Z/C", "move", "OK", "pick app", "ESC", "back"};
         draw_hints4(kt, 4, NULL);
-    } else if (r->id == I_WALL || r->id == I_LOCKPIC) {
+    } else if (r->id == I_WALL || r->id == I_LOCKPIC || r->id == I_WALLDIM || r->id == I_ACCENT ||
+               r->id == I_COLS || r->id == I_ROWS || r->id == I_TSTYLE || r->id == I_TLABELS || r->id == I_TDIGITS) {
         const char *kt[] = {"F/X", "select", "Z/C", "change", "OK", "preview", "ESC", "back"};
+        draw_hints4(kt, 4, NULL);
+    } else if (r->id == I_TAB_APP) {
+        const char *kt[] = {"F/X", "select", "Z/C", "toggle", "OK", "toggle", "ESC", "back"};
         draw_hints4(kt, 4, NULL);
     } else if (r->type == SR_VALUE) {
         const char *kt[] = {"F/X", "select", "Z/C", "change", "ESC", "back"};
@@ -1167,8 +1633,11 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"Brightness", P_DISPLAY, I_BRIGHT}, {"Dim", P_DISPLAY, I_DARK}, {"Lock", P_DISPLAY, I_LOCKMODE},
     {"Lock screen off after", P_DISPLAY, I_OFFT}, {"Display off", P_DISPLAY, I_BLOFF}, {"Lock now", P_DISPLAY, I_LOCKNOW}, {"Volume", P_SOUND, I_VOL},
     {"Sound", P_SOUND, I_MUTE}, {"Audio output", P_SOUND, I_SINK}, {"Lock sound", P_SOUND, I_SOUNDS}, {"Background", P_LOOK, I_WALL},
-    {"Lock screen", P_LOOK, I_LOCKPIC}, {"Accent colour", P_LOOK, I_ACCENT}, {"Sort order", P_LOOK, I_SORT},
-    {"Fill empty ★ slots", P_LOOK, I_FILL}, {"Arrange favourites", P_FAVS, I_FAVSLOT},
+    {"Background dim", P_LOOK, I_WALLDIM}, {"Lock screen", P_LOOK, I_LOCKPIC}, {"Accent colour", P_LOOK, I_ACCENT},
+    {"Grid columns", P_LOOK, I_COLS}, {"Grid rows", P_LOOK, I_ROWS}, {"Tile style", P_LOOK, I_TSTYLE},
+    {"Tile labels", P_LOOK, I_TLABELS}, {"Key numbers", P_LOOK, I_TDIGITS}, {"Start tab", P_LOOK, I_STARTTAB},
+    {"Sort order", P_LOOK, I_SORT}, {"Fill empty ★ slots", P_LOOK, I_FILL}, {"Arrange favourites", P_FAVS, I_FAVSLOT},
+    {"Tabs & categories", P_TABS, I_TAB_ADD}, {"Custom tabs", P_TABS, I_TAB_ADD},
     {"Visibility", P_HIDDEN, I_HIDE}, {"Categories", P_CATS, I_CAT}, {"Clear learned search", P_APPS, I_RESET_PICKS},
     {"Clear usage counters", P_APPS, I_RESET_COUNTS}, {"Info", P_INFO, I_NONE}, {"Battery", P_INFO, I_NONE},
     {"Storage", P_INFO, I_NONE}, {"IP address", P_INFO, I_NONE}, {"Key help", P_MAIN, I_HELP}, {"Licences", P_LICENSES, I_NONE},
@@ -1196,7 +1665,7 @@ void open_setting_hit(int k)
     if (page < 0) { open_quick(); return; }
     open_settings(P_MAIN);
     if (page != P_MAIN) {
-        int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED || page == P_BT ? P_NET
+        int parent = page == P_FAVS || page == P_TABS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED || page == P_BT ? P_NET
                    : page == P_TIME || page == P_TZ || page == P_UPDATES || page == P_ADBINFO ? P_SYSTEM : P_MAIN;
         if (parent != P_MAIN) { st_go(parent); }
         st_go(page);

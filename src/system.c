@@ -218,26 +218,34 @@ int led_set(const char *name, int on)   // the nodes are root:gpio 0664 on the d
     return fclose(f) ? -1 : 0;
 }
 
-void sys_refresh(void)
+void sys_fetch(sysinfo_t *dst)
 {
     char out[512];
+    sysinfo_t r = {0};
     const char *a1[] = {"is-active", "adbd.service", NULL}, *a2[] = {"is-enabled", "adbd.service", NULL};
     sys_run("systemctl", a1, out, sizeof out, 5000);
-    sy.adb_active = !strncmp(out, "active", 6);
+    r.adb_active = !strncmp(out, "active", 6);
     sys_run("systemctl", a2, out, sizeof out, 5000);
-    sy.adb_enabled = !strncmp(out, "enabled", 7);
+    r.adb_enabled = !strncmp(out, "enabled", 7);
     const char *a[] = {"show", "-p", "NTP", "-p", "NTPSynchronized", "-p", "Timezone", NULL};
-    sy.ntp = sy.ntp_sync = -1;
-    sy.tz[0] = 0;
-    if (sys_run("timedatectl", a, out, sizeof out, 5000) == 0)
-        for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) {
-            if (!strncmp(l, "NTP=", 4)) sy.ntp = !strcmp(l + 4, "yes");
-            else if (!strncmp(l, "NTPSynchronized=", 16)) sy.ntp_sync = !strcmp(l + 16, "yes");
-            else if (!strncmp(l, "Timezone=", 9)) snprintf(sy.tz, sizeof sy.tz, "%s", l + 9);
+    r.ntp = r.ntp_sync = -1;
+    if (sys_run("timedatectl", a, out, sizeof out, 5000) == 0) {
+        char *sp = NULL;
+        for (char *l = strtok_r(out, "\n", &sp); l; l = strtok_r(NULL, "\n", &sp)) {
+            if (!strncmp(l, "NTP=", 4)) r.ntp = !strcmp(l + 4, "yes");
+            else if (!strncmp(l, "NTPSynchronized=", 16)) r.ntp_sync = !strcmp(l + 16, "yes");
+            else if (!strncmp(l, "Timezone=", 9)) snprintf(r.tz, sizeof r.tz, "%s", l + 9);
         }
-    sy.ext5v = led_get("ext_5v_out");
-    sy.grove5v = led_get("grove_5v_out");
-    sy.ok = 1;
+    }
+    r.ext5v = led_get("ext_5v_out");
+    r.grove5v = led_get("grove_5v_out");
+    r.ok = 1;
+    *dst = r;
+}
+
+void sys_refresh(void)
+{
+    sys_fetch(&sy);
     hdr_status_refresh();
 }
 
@@ -283,8 +291,8 @@ void su_exec(const char *pw)
         else show_toast(SU_WHAT[su_pending]);
     } else if (adb && rc == 11) show_toast("ADB: no computer paired");
     else {
-        char *last = NULL;
-        for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) if (*l) last = l;
+        char *last = NULL, *sp = NULL;
+        for (char *l = strtok_r(out, "\n", &sp); l; l = strtok_r(NULL, "\n", &sp)) if (*l) last = l;
         char m[120];
         snprintf(m, sizeof m, "%s failed%s%.60s", SU_WHAT[su_pending], last ? ": " : "", last ? last : "");
         show_toast(rc < 0 ? "Timed out" : m);

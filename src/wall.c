@@ -11,6 +11,11 @@ uint32_t g_accent = 0xFFB02E, g_sel_bg = 0x3C2C0A;
 int g_has_wall, g_has_lockpic;
 static uint16_t s_wall[SCR_H][SCR_W];
 static uint16_t s_lock[SCR_H - 20][SCR_W];   // lock screen: the picture as it is, below a 20 px bar
+static uint8_t s_wall_blur[SCR_H][SCR_W][3]; // cached blurred wallpaper for instant dim changes
+static float s_wall_base_f;
+static uint32_t s_auto_accent = 0xFFB02E;
+static char s_wall_loaded_key[256];
+static int s_wall_dim_cur;
 
 void lock_blit(void) { if (g_has_lockpic) memcpy(&g_back[20][0], s_lock, sizeof s_lock); }
 
@@ -55,6 +60,36 @@ static void set_accent(uint32_t c)
     g_sel_bg = mix(C_BG, c, 0.22f);
 }
 
+void wall_set_accent(const char *accent)
+{
+    if (accent && accent[0] == '#' && strlen(accent) == 7)
+        set_accent((uint32_t)strtoul(accent + 1, NULL, 16));
+    else
+        set_accent(s_auto_accent);
+}
+
+static void wall_render_dim(int dim)
+{
+    static const float MULT[3] = {1.0f, 0.68f, 0.38f};
+    if (dim < 0 || dim > 2) dim = 0;
+    s_wall_dim_cur = dim;
+    if (!g_has_wall) return;
+    float f = s_wall_base_f * MULT[dim];
+    for (int y = 0; y < SCR_H; y++)
+        for (int x = 0; x < SCR_W; x++) {
+            const uint8_t *d = s_wall_blur[y][x];
+            int r = (int)(d[0] * f), g = (int)(d[1] * f), b = (int)(d[2] * f);
+            s_wall[y][x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+        }
+}
+
+void wall_set_dim(int dim)
+{
+    if (dim < 0 || dim > 2) dim = 0;
+    s_wall_dim_cur = dim;
+    if (g_has_wall) wall_render_dim(dim);
+}
+
 // Weighted hue histogram over vivid pixels; the strongest bin's mean colour, pushed to full brightness.
 static void accent_from(const float *rgb, int n)
 {
@@ -81,12 +116,12 @@ static void accent_from(const float *rgb, int n)
             if ((k < 1 || k > 3) && sum[k][3] > 0 && (alt < 0 || sum[k][3] > sum[alt][3])) alt = k;
         if (alt >= 0 && sum[alt][3] >= sum[best][3] * 0.25) best = alt;
     }
-    if (best < 0 || sum[best][3] < n * 0.0005) { set_accent(0xFFB02E); return; }
+    if (best < 0 || sum[best][3] < n * 0.0005) { s_auto_accent = 0xFFB02E; set_accent(s_auto_accent); return; }
     float r = sum[best][0] / sum[best][3], g = sum[best][1] / sum[best][3], b = sum[best][2] / sum[best][3];
     float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b));
     float s = (mx - mn) / mx;
     float hue = best * 30 + 15;
-    if (hue >= 20 && hue <= 50) { set_accent(0xFFB02E); return; }   // warm orange/yellow: the default amber
+    if (hue >= 20 && hue <= 50) { s_auto_accent = 0xFFB02E; set_accent(s_auto_accent); return; }   // warm orange/yellow: the default amber
     float ts = s < 0.62f ? 0.62f : s > 0.82f ? 0.82f : s;          // vivid but not neon-harsh
     float k[3] = {r, g, b};
     uint32_t c = 0;
@@ -95,6 +130,7 @@ static void accent_from(const float *rgb, int n)
         float o = 1 - ts * (1 - v);                                   // brightness 1, saturation ts
         c = c << 8 | (uint32_t)(o * 255 + 0.5f);
     }
+    s_auto_accent = c;
     set_accent(c);
 }
 
@@ -158,17 +194,29 @@ void lock_load(const char *setting)
 
 void wall_load(const char *setting, const char *accent)
 {
+    const char *key = setting && setting[0] ? setting : "auto";
+    if (!strcmp(key, "none")) {
+        g_has_wall = 0;
+        s_wall_loaded_key[0] = 0;
+        s_auto_accent = 0xFFB02E;
+        wall_set_accent(accent);
+        return;
+    }
+    if (g_has_wall && !strcmp(s_wall_loaded_key, key)) {
+        wall_set_accent(accent);
+        return;
+    }
     g_has_wall = 0;
-    if (setting && !strcmp(setting, "none")) goto accent;
+    s_wall_loaded_key[0] = 0;
     float *img = load_fit(setting);
-    if (!img) goto accent;
+    if (!img) { s_auto_accent = 0xFFB02E; wall_set_accent(accent); return; }
 
+    accent_from(img, SCR_W * SCR_H);
     if (accent && accent[0] == '#' && strlen(accent) == 7) set_accent((uint32_t)strtoul(accent + 1, NULL, 16));
-    else accent_from(img, SCR_W * SCR_H);
 
     // soften (3x3 box, radius 1) and darken; darken further when bright parts would hurt legibility
     float *out = malloc(sizeof(float) * SCR_W * SCR_H * 3);
-    if (!out) { free(img); goto accent; }
+    if (!out) { free(img); wall_set_accent(accent); return; }
     for (int y = 0; y < SCR_H; y++)
         for (int x = 0; x < SCR_W; x++) {
             float s[3] = {0};
@@ -181,15 +229,22 @@ void wall_load(const char *setting, const char *accent)
                     n++;
                 }
             float *d = out + (y * SCR_W + x) * 3;
-            for (int k = 0; k < 3; k++) d[k] = s[k] / n;
+            for (int k = 0; k < 3; k++) {
+                d[k] = s[k] / n;
+                s_wall_blur[y][x][k] = (uint8_t)(d[k] + 0.5f);
+            }
         }
     free(img);
     // Legibility guardrail: muted text (#8C94A8) needs 4.5:1, so no background pixel may exceed a
     // relative luminance of 0.027. Find the largest factor (at most 0.45) that keeps every pixel below.
-    static float lin[1024];   // sRGB → linear, sampled
-    for (int i = 0; i < 1024; i++) {
-        float c = i / 1023.f;
-        lin[i] = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+    static float lin[1024];   // sRGB → linear, sampled once
+    static int lin_ready;
+    if (!lin_ready) {
+        for (int i = 0; i < 1024; i++) {
+            float c = i / 1023.f;
+            lin[i] = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+        }
+        lin_ready = 1;
     }
     float lo = 0, hi = 0.45f;
     for (int it = 0; it < 12; it++) {
@@ -202,18 +257,11 @@ void wall_load(const char *setting, const char *accent)
         }
         if (worst <= 0.026f) lo = f; else hi = f;
     }
-    float f = lo;
-    for (int y = 0; y < SCR_H; y++)
-        for (int x = 0; x < SCR_W; x++) {
-            const float *d = out + (y * SCR_W + x) * 3;
-            int r = (int)(d[0] * f), g = (int)(d[1] * f), b = (int)(d[2] * f);
-            s_wall[y][x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
-        }
+    s_wall_base_f = lo;
     free(out);
     g_has_wall = 1;
+    snprintf(s_wall_loaded_key, sizeof s_wall_loaded_key, "%s", key);
+    wall_render_dim(s_wall_dim_cur);
     const char *dump = getenv("LAUNCHER_DUMP_WALL");   // test aid: the prepared background as raw RGB565
     if (dump) { FILE *df = fopen(dump, "wb"); if (df) { fwrite(s_wall, 1, sizeof s_wall, df); fclose(df); } }
-    return;
-accent:
-    if (accent && accent[0] == '#' && strlen(accent) == 7) set_accent((uint32_t)strtoul(accent + 1, NULL, 16));
 }

@@ -56,8 +56,13 @@ void img_free(uint8_t *p);
 void gfx_initials(const char *name, int x, int y, int size, uint32_t seed);
 
 // ---- apps.c ----
-enum { CAT_RADIO, CAT_TOOL, CAT_GAME, CAT_SYS, CAT_N };
-extern const char *const CAT_NAMES[CAT_N];
+#define CAT_MAX 8
+enum { CAT_RADIO, CAT_TOOL, CAT_GAME, CAT_SYS, CAT_BUILTIN = 4 };
+enum { CAT_VIS_AUTO, CAT_VIS_ALWAYS, CAT_VIS_HIDDEN };
+extern const char *const CAT_DEFAULTS[CAT_BUILTIN];
+extern char g_cat_names[CAT_MAX][24];
+extern unsigned char g_cat_vis[CAT_MAX];
+extern int g_cat_n;
 #define FAV_SLOTS 10
 
 typedef struct {
@@ -79,7 +84,7 @@ typedef struct {
     int pkg_state;         // 0 not looked up, 1 can be removed, -1 not offered (pkg_why says why)
     char pkg_why[96];
     long long mtime;      // .desktop write time = APPLaunch's order for installed apps
-    icon_t ic36, ic32, ic25;
+    icon_t ic36, ic32, ic25, ic24;
     int ic_state;         // 0 not tried, 1 loaded, -1 failed
 } app_t;
 
@@ -100,6 +105,14 @@ typedef struct {
     int brightness;        // last brightness set in the launcher, -1 = from APPLaunch
     int batt_off;          // power off at or below this battery %, 0 = never, -1 = 3
     int bt_named_only;     // Bluetooth scan lists only devices with a name, -1 = yes
+    int grid_cols;         // 2..6, 0 = default (5)
+    int grid_rows;         // 1..3, 0 = default (2)
+    char tile_style[16];   // "glass" (default), "solid", "outline", "minimal"
+    char tile_labels[16];  // "always" (default), "selected"
+    char tile_digits[16];  // "always" (default), "fav", "off"
+    char start_tab[16];    // "fav" (default), "all", "last"
+    int last_tab;          // remembered tab index when start_tab == "last"
+    int wall_dim;          // 0 = normal (default), 1 = dark, 2 = darker
     int first_run;
 } cfg_t;
 
@@ -119,6 +132,13 @@ extern int g_al_dark_time, g_al_brightness, g_al_volume;
 void applaunch_settings_load(void);   // call before cfg_load
 void cfg_save(void);
 void cfg_set_cat(app_t *a, int cat);   // records override when it differs from default
+const char *cat_name(int c);
+int cat_find(const char *name);
+int cat_add(const char *name);
+int cat_rename(int idx, const char *name);
+void cat_move(int idx, int dir);
+int cat_delete(int idx);
+void cat_reset_defaults(void);
 int search(const char *q, int *out, int max);   // returns hit count (out gets indexes)
 int app_cmp_name(const void *a, const void *b);
 static inline int app_hidden(const app_t *a) { return a->hidden || ((a->al_hidden || a->hidden_default) && !a->shown); }
@@ -127,6 +147,8 @@ void app_toggle_hidden(app_t *a);
 // ---- wall.c: launcher background derived from the lock-screen picture ----
 extern int g_has_wall;
 void wall_load(const char *setting, const char *accent);   // setting: "auto", "none" or a path
+void wall_set_accent(const char *accent);                  // instant accent change without reloading PNG
+void wall_set_dim(int dim);                                // 0 = normal, 1 = dark, 2 = darker
 void wall_blit(void);
 void lock_blit(void);
 void lock_load(const char *setting);                        // "auto" (lockscreen.png) or a path                                        // the lock picture, unchanged, at y 20..169

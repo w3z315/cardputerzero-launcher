@@ -38,3 +38,6 @@ shot d 37-quick-controls.png 8 38-quick-power.png
 shot d 4 sleep:0.5 right sleep:0.5 ok 6 esc sleep:1.6 39-header-badges.png
 shot p x ok 40-settings-sound.png
 shot p x x x x x x ok x x ok 41-settings-timezone.png
+shot p x x x ok left x right esc esc e 42-grid-4x3.png
+shot p x x x ok left left x left x left esc esc e 43-grid-3x1-minimal.png
+shot p x x x x ok x ok 44-settings-tabs.png ok d e v ok 45-settings-tab-edit.png x x x ok ok 46-settings-tab-apps.png esc esc esc esc esc q 47-custom-tab-grid.png

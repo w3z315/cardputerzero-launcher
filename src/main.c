@@ -124,8 +124,9 @@ void render(long long now)
     if (getenv("LAUNCHER_DUMP_VIEW")) {   // test aid: tab and the ids shown on this page
         FILE *df = fopen(getenv("LAUNCHER_DUMP_VIEW"), "w");
         if (df) {
-            fprintf(df, "%s %s", TAB_LABEL[tab], SORT_KEY[sort_mode()]);
-            for (int pos = 0; pos < 10; pos++) { int a = view_at(pos); if (a >= 0) fprintf(df, " %s", g_apps[a].id); }
+            fprintf(df, "%s %s", tab_label(tab), SORT_KEY[sort_mode()]);
+            int pp = grid_per_page();
+            for (int pos = 0; pos < pp; pos++) { int a = view_at(pos); if (a >= 0) fprintf(df, " %s", g_apps[a].id); }
             fputc('\n', df);
             fclose(df);
         }
@@ -165,6 +166,7 @@ void device_key(int code)   // brightness, volume, screenshot: in the launcher's
         if (v < 0) show_toast("Volume not available (wpctl)");
         else {
             g_audio_muted = muted;
+            st_cache_sound(v, muted);
             osd_show("Volume", v, muted);
             snprintf(m, sizeof m, "Volume %d %%", v);
             show_toast(m);
@@ -175,6 +177,7 @@ void device_key(int code)   // brightness, volume, screenshot: in the launcher's
         if (v < 0) show_toast("Audio not available (wpctl)");
         else {
             g_audio_muted = muted;
+            st_cache_sound(v, muted);
             osd_show("Sound", v, muted);
             if (muted) snprintf(m, sizeof m, "Muted"); else snprintf(m, sizeof m, "Unmuted · %d %%", v);
             show_toast(m);
@@ -259,8 +262,9 @@ int main(int argc, char **argv)
     applaunch_settings_load();
     int cfg = cfg_load();
     wall_load(g_cfg.wallpaper, g_cfg.accent);
+    wall_set_dim(g_cfg.wall_dim);
     lock_load(g_cfg.lockpic);
-    build_view();
+    grid_apply_start_tab();
     if (opt_layout == 1) return layout_check();
     if (opt_layout == 2) return hint_check();
     read_battery();
@@ -287,7 +291,7 @@ int main(int argc, char **argv)
         // read every turn: Settings → Display & lock changes it while the launcher runs
         const char *lk = g_cfg.lock[0] ? g_cfg.lock : "auto";
         int lock_auto = !strcmp(lk, "auto"), lock_off = !strcmp(lk, "off");
-        reap_children();
+        if (!settings_preloading()) reap_children();
         time_t t = time(NULL);
         int min = localtime(&t)->tm_min;
         if (min != last_min) { last_min = min; dirty = 1; }
@@ -461,6 +465,8 @@ int main(int argc, char **argv)
             if (g_quit) break;
         }
     }
+    if (start_tab_mode() == 2) cfg_save();   // persist remembered last tab on clean exit
+    settings_preload_shutdown();
     display_on();
     kbd_close();
     fb_close();

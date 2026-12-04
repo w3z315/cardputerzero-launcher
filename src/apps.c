@@ -11,11 +11,115 @@
 #include <time.h>
 #include <unistd.h>
 
-const char *const CAT_NAMES[CAT_N] = {"Radio", "Tools", "Games", "System"};
+const char *const CAT_DEFAULTS[CAT_BUILTIN] = {"Radio", "Tools", "Games", "System"};
+char g_cat_names[CAT_MAX][24] = {"Radio", "Tools", "Games", "System"};
+unsigned char g_cat_vis[CAT_MAX];
+int g_cat_n = CAT_BUILTIN;
 app_t *g_apps;
 int g_napps;
 cfg_t g_cfg = {.batt_off = -1, .bt_named_only = -1, .dark_time = -1, .dim_time = -1, .brightness = -1, .fill_favorites = 1, .off_time = -1, .sounds = -1};
 const char *g_root = "/usr/share/APPLaunch";
+
+const char *cat_name(int c) { return c >= 0 && c < g_cat_n ? g_cat_names[c] : ""; }
+
+int cat_find(const char *name)
+{
+    if (!name || !name[0]) return -1;
+    for (int i = 0; i < g_cat_n; i++) if (!strcasecmp(g_cat_names[i], name)) return i;
+    return -1;
+}
+
+static int cat_name_clean(const char *in, char *out, size_t cap)
+{
+    if (!in) return -1;
+    while (*in == ' ' || *in == '\t') in++;
+    size_t n = 0;
+    for (; *in && n + 1 < cap; in++) {
+        if ((unsigned char)*in < 0x20) continue;
+        out[n++] = *in;
+    }
+    while (n && (out[n - 1] == ' ' || out[n - 1] == '\t')) n--;
+    out[n] = 0;
+    if (!n || !strcasecmp(out, "All") || !strcmp(out, "★")) return -1;
+    return 0;
+}
+
+int cat_add(const char *name)
+{
+    if (g_cat_n >= CAT_MAX) return -1;
+    char clean[24];
+    if (cat_name_clean(name, clean, sizeof clean) || cat_find(clean) >= 0) return -1;
+    int idx = g_cat_n++;
+    snprintf(g_cat_names[idx], sizeof g_cat_names[idx], "%s", clean);
+    g_cat_vis[idx] = CAT_VIS_AUTO;
+    return idx;
+}
+
+int cat_rename(int idx, const char *name)
+{
+    if (idx < 0 || idx >= g_cat_n) return -1;
+    char clean[24];
+    if (cat_name_clean(name, clean, sizeof clean)) return -1;
+    int ex = cat_find(clean);
+    if (ex >= 0 && ex != idx) return -1;
+    snprintf(g_cat_names[idx], sizeof g_cat_names[idx], "%s", clean);
+    return 0;
+}
+
+void cat_move(int idx, int dir)
+{
+    int to = idx + dir;
+    if (idx < 0 || idx >= g_cat_n || to < 0 || to >= g_cat_n || to == idx) return;
+    char tn[24];
+    memcpy(tn, g_cat_names[idx], sizeof tn);
+    memcpy(g_cat_names[idx], g_cat_names[to], sizeof tn);
+    memcpy(g_cat_names[to], tn, sizeof tn);
+    unsigned char tv = g_cat_vis[idx];
+    g_cat_vis[idx] = g_cat_vis[to];
+    g_cat_vis[to] = tv;
+    for (int i = 0; i < g_napps; i++) {
+        if (g_apps[i].cat == idx) g_apps[i].cat = to;
+        else if (g_apps[i].cat == to) g_apps[i].cat = idx;
+        if (g_apps[i].cat_default == idx) g_apps[i].cat_default = to;
+        else if (g_apps[i].cat_default == to) g_apps[i].cat_default = idx;
+    }
+}
+
+int cat_delete(int idx)
+{
+    if (g_cat_n <= 1 || idx < 0 || idx >= g_cat_n) return -1;
+    int fallback = idx == 0 ? 1 : 0;
+    for (int i = 0; i < g_cat_n; i++) if (i != idx && !strcasecmp(g_cat_names[i], "Tools")) { fallback = i; break; }
+    for (int i = 0; i < g_napps; i++) {
+        if (g_apps[i].cat == idx) g_apps[i].cat = fallback;
+        if (g_apps[i].cat_default == idx) g_apps[i].cat_default = fallback;
+    }
+    for (int i = idx; i + 1 < g_cat_n; i++) {
+        memcpy(g_cat_names[i], g_cat_names[i + 1], sizeof g_cat_names[0]);
+        g_cat_vis[i] = g_cat_vis[i + 1];
+    }
+    g_cat_n--;
+    g_cat_names[g_cat_n][0] = 0;
+    g_cat_vis[g_cat_n] = CAT_VIS_AUTO;
+    for (int i = 0; i < g_napps; i++) {
+        if (g_apps[i].cat > idx) g_apps[i].cat--;
+        if (g_apps[i].cat_default > idx) g_apps[i].cat_default--;
+    }
+    return 0;
+}
+
+static void cats_init_defaults(void)
+{
+    g_cat_n = CAT_BUILTIN;
+    for (int i = 0; i < CAT_BUILTIN; i++) {
+        snprintf(g_cat_names[i], sizeof g_cat_names[i], "%s", CAT_DEFAULTS[i]);
+        g_cat_vis[i] = CAT_VIS_AUTO;
+    }
+    for (int i = CAT_BUILTIN; i < CAT_MAX; i++) {
+        g_cat_names[i][0] = 0;
+        g_cat_vis[i] = CAT_VIS_AUTO;
+    }
+}
 
 // Built-in mapping by .desktop file name, used when Categories= says nothing we know.
 // Unknown apps go to "Tools": most store apps are tools, and "System" stays for the system.
@@ -43,7 +147,7 @@ static int cat_from_field(const char *cats)
     char buf[128];
     snprintf(buf, sizeof buf, "%s", cats);
     for (char *t = strtok(buf, ";"); t; t = strtok(NULL, ";")) {
-        for (int c = 0; c < CAT_N; c++) if (!strcasecmp(t, CAT_NAMES[c])) return c;
+        for (int c = 0; c < CAT_BUILTIN; c++) if (!strcasecmp(t, CAT_DEFAULTS[c])) return c;
         if (!strcasecmp(t, "Game") || !strcasecmp(t, "Games")) return CAT_GAME;
         if (!strcasecmp(t, "HamRadio") || !strcasecmp(t, "Radio") || !strcasecmp(t, "Network")) return CAT_RADIO;
         if (!strcasecmp(t, "Utility") || !strcasecmp(t, "Development") || !strcasecmp(t, "Office") ||
@@ -283,6 +387,7 @@ int apps_reload_if_changed(void)
         free(old[i].ic36.px);
         free(old[i].ic32.px);
         free(old[i].ic25.px);
+        free(old[i].ic24.px);
     }
     free(old);
     return 1;
@@ -313,6 +418,7 @@ void app_icons(app_t *a)
     if (icon_load(p, 36, &a->ic36)) return;
     if (icon_load(p, 32, &a->ic32)) { free(a->ic36.px); a->ic36.px = NULL; return; }
     if (icon_load(p, 25, &a->ic25)) { free(a->ic36.px); free(a->ic32.px); a->ic36.px = a->ic32.px = NULL; return; }
+    if (icon_load(p, 24, &a->ic24)) { free(a->ic36.px); free(a->ic32.px); free(a->ic25.px); a->ic36.px = a->ic32.px = a->ic25.px = NULL; return; }
     a->ic_state = 1;
 }
 
@@ -342,7 +448,7 @@ static int rank(const app_t *a, const char *q)
     }
     if (f_find(a->comment, q) >= 0) return 3;
     if (f_find(a->id, q) >= 0) return 4;
-    if (f_find(CAT_NAMES[a->cat], q) >= 0) return 5;
+    if (f_find(cat_name(a->cat), q) >= 0) return 5;
     return -1;
 }
 
@@ -518,15 +624,39 @@ static void js_str_array(js_t *j, void (*fn)(const char *, int, void *), void *c
 static int s_had_favs;   // the file had a "favorites" list (else: the default slots)
 static char (*s_hidden)[64];   // hidden apps that are not installed right now: kept in the file
 static int s_nhidden;
+// Deferred resolution for custom tabs so JSON key order ("tabs" vs "categories") never matters
+static int s_had_tabs;
+static char s_tabs_in[CAT_MAX][24];
+static int s_tabs_in_n;
+static char s_tabs_vis_in[2][CAT_MAX][24];   // [0]: always, [1]: hidden
+static int s_tabs_vis_n[2];
+static struct { int app; char cat[24]; } s_cat_ov[512];
+static int s_cat_ov_n;
 
+static void on_tab_name(const char *v, int i, void *ctx)
+{
+    (void)i; (void)ctx;
+    char clean[24];
+    if (s_tabs_in_n >= CAT_MAX || cat_name_clean(v, clean, sizeof clean)) return;
+    for (int k = 0; k < s_tabs_in_n; k++) if (!strcasecmp(s_tabs_in[k], clean)) return;
+    snprintf(s_tabs_in[s_tabs_in_n++], sizeof s_tabs_in[0], "%s", clean);
+}
+static void on_tab_vis(const char *v, int i, void *ctx)
+{
+    (void)i;
+    int kind = *(int *)ctx;
+    if (s_tabs_vis_n[kind] < CAT_MAX && v[0]) snprintf(s_tabs_vis_in[kind][s_tabs_vis_n[kind]++], 24, "%s", v);
+}
 static void on_cat(js_t *j, const char *key, void *ctx)
 {
     (void)ctx;
-    char v[32];
+    char v[24];
     if (js_str(j, v, sizeof v)) return;
     int a = app_find(key);
-    if (a < 0) return;
-    for (int c = 0; c < CAT_N; c++) if (!strcasecmp(v, CAT_NAMES[c])) g_apps[a].cat = c;
+    if (a < 0 || s_cat_ov_n >= 512) return;
+    s_cat_ov[s_cat_ov_n].app = a;
+    snprintf(s_cat_ov[s_cat_ov_n].cat, sizeof s_cat_ov[0].cat, "%s", v);
+    s_cat_ov_n++;
 }
 static void on_count(js_t *j, const char *key, void *ctx)
 {
@@ -609,6 +739,17 @@ static void on_top(js_t *j, const char *key, void *ctx)
     else if (!strcmp(key, "lockpic")) { if (*j->p == '"') js_str(j, g_cfg.lockpic, sizeof g_cfg.lockpic); }
     else if (!strcmp(key, "lock")) { if (*j->p == '"') js_str(j, g_cfg.lock, sizeof g_cfg.lock); }
     else if (!strcmp(key, "brightness")) js_int(j, &g_cfg.brightness);
+    else if (!strcmp(key, "grid_cols")) js_int(j, &g_cfg.grid_cols);
+    else if (!strcmp(key, "grid_rows")) js_int(j, &g_cfg.grid_rows);
+    else if (!strcmp(key, "tile_style")) { if (*j->p == '"') js_str(j, g_cfg.tile_style, sizeof g_cfg.tile_style); }
+    else if (!strcmp(key, "tile_labels")) { if (*j->p == '"') js_str(j, g_cfg.tile_labels, sizeof g_cfg.tile_labels); }
+    else if (!strcmp(key, "tile_digits")) { if (*j->p == '"') js_str(j, g_cfg.tile_digits, sizeof g_cfg.tile_digits); }
+    else if (!strcmp(key, "start_tab")) { if (*j->p == '"') js_str(j, g_cfg.start_tab, sizeof g_cfg.start_tab); }
+    else if (!strcmp(key, "last_tab")) js_int(j, &g_cfg.last_tab);
+    else if (!strcmp(key, "wall_dim")) js_int(j, &g_cfg.wall_dim);
+    else if (!strcmp(key, "tabs")) { s_had_tabs = 1; s_tabs_in_n = 0; js_str_array(j, on_tab_name, NULL); }
+    else if (!strcmp(key, "tabs_always")) { int k = 0; s_tabs_vis_n[0] = 0; js_str_array(j, on_tab_vis, &k); }
+    else if (!strcmp(key, "tabs_hidden")) { int k = 1; s_tabs_vis_n[1] = 0; js_str_array(j, on_tab_vis, &k); }
 }
 
 static void cfg_path(char *out, size_t cap)
@@ -634,7 +775,10 @@ static void default_favorites(void)
 
 static void reset_cfg_state(void)
 {
+    cats_init_defaults();
     for (int i = 0; i < g_napps; i++) {
+        int c = cat_from_field(g_apps[i].cats);
+        g_apps[i].cat_default = g_apps[i].builtin ? CAT_SYS : (c >= 0 ? c : cat_by_id(g_apps[i].id));
         g_apps[i].hidden = 0; g_apps[i].shown = 0; g_apps[i].count = 0; g_apps[i].last_used = 0; g_apps[i].cat = g_apps[i].cat_default;
     }
     s_nhidden = 0;
@@ -642,6 +786,47 @@ static void reset_cfg_state(void)
     memset(&g_cfg, 0, sizeof g_cfg);
     g_cfg.dark_time = g_cfg.brightness = g_cfg.dim_time = g_cfg.off_time = g_cfg.sounds = g_cfg.bt_named_only = g_cfg.batt_off = -1;
     g_cfg.fill_favorites = 1;
+}
+
+void cat_reset_defaults(void)
+{
+    cats_init_defaults();
+    for (int i = 0; i < g_napps; i++) {
+        int c = cat_from_field(g_apps[i].cats);
+        g_apps[i].cat_default = g_apps[i].builtin ? CAT_SYS : (c >= 0 ? c : cat_by_id(g_apps[i].id));
+        g_apps[i].cat = g_apps[i].cat_default;
+    }
+    cfg_save();
+}
+
+static void apply_parsed_tabs(void)
+{
+    if (s_had_tabs && s_tabs_in_n > 0) {
+        g_cat_n = s_tabs_in_n;
+        for (int i = 0; i < g_cat_n; i++) {
+            memcpy(g_cat_names[i], s_tabs_in[i], sizeof g_cat_names[i]);
+            g_cat_names[i][sizeof g_cat_names[i] - 1] = 0;
+            g_cat_vis[i] = CAT_VIS_AUTO;
+        }
+        for (int i = g_cat_n; i < CAT_MAX; i++) { g_cat_names[i][0] = 0; g_cat_vis[i] = CAT_VIS_AUTO; }
+        // Remap each app's default category index into the loaded tab list if present, else clamp
+        for (int i = 0; i < g_napps; i++) {
+            int def = g_apps[i].cat_default;
+            int mapped = (def >= 0 && def < CAT_BUILTIN) ? cat_find(CAT_DEFAULTS[def]) : -1;
+            if (mapped < 0) mapped = def < g_cat_n ? def : 0;
+            g_apps[i].cat_default = g_apps[i].cat = mapped;
+        }
+    }
+    for (int i = 0; i < s_tabs_vis_n[0]; i++) { int c = cat_find(s_tabs_vis_in[0][i]); if (c >= 0) g_cat_vis[c] = CAT_VIS_ALWAYS; }
+    for (int i = 0; i < s_tabs_vis_n[1]; i++) { int c = cat_find(s_tabs_vis_in[1][i]); if (c >= 0) g_cat_vis[c] = CAT_VIS_HIDDEN; }
+    for (int i = 0; i < s_cat_ov_n; i++) {
+        int c = cat_find(s_cat_ov[i].cat);
+        if (c >= 0 && s_cat_ov[i].app >= 0 && s_cat_ov[i].app < g_napps) g_apps[s_cat_ov[i].app].cat = c;
+    }
+    // Clamp numeric customization values safely
+    if (g_cfg.grid_cols && (g_cfg.grid_cols < 2 || g_cfg.grid_cols > 6)) g_cfg.grid_cols = 0;
+    if (g_cfg.grid_rows && (g_cfg.grid_rows < 1 || g_cfg.grid_rows > 3)) g_cfg.grid_rows = 0;
+    if (g_cfg.wall_dim < 0 || g_cfg.wall_dim > 2) g_cfg.wall_dim = 0;
 }
 
 void picks_clear(void) { s_npicks = 0; }
@@ -663,6 +848,12 @@ int cfg_load(void)
     int too_big = !feof(f);
     fclose(f);
     buf[n] = 0;
+    s_had_favs = 0;
+    s_had_tabs = 0;
+    s_tabs_in_n = 0;
+    s_tabs_vis_n[0] = s_tabs_vis_n[1] = 0;
+    s_cat_ov_n = 0;
+    cats_init_defaults();
     js_t j = {buf, 0};
     js_obj(&j, on_top, NULL);
     ws(&j);
@@ -677,6 +868,7 @@ int cfg_load(void)
         cfg_save();
         return CFG_BROKEN;
     }
+    apply_parsed_tabs();
     if (!s_had_favs) { default_favorites(); cfg_save(); }   // a hand-written file without slots
     return CFG_OK;
 }
@@ -716,7 +908,7 @@ void cfg_save(void)
     for (int i = 0; i < g_napps; i++)
         if (g_apps[i].cat != g_apps[i].cat_default) {
             fputs(first ? "\n    " : ",\n    ", f); first = 0;
-            put_str(f, g_apps[i].id); fputs(": ", f); put_str(f, CAT_NAMES[g_apps[i].cat]);
+            put_str(f, g_apps[i].id); fputs(": ", f); put_str(f, cat_name(g_apps[i].cat));
         }
     fprintf(f, "%s},\n  \"hidden\": [", first ? "" : "\n  ");
     first = 1;
@@ -752,6 +944,37 @@ void cfg_save(void)
     if (g_cfg.sounds >= 0) fprintf(f, ",\n  \"sounds\": %s", g_cfg.sounds ? "true" : "false");
     if (g_cfg.lockpic[0]) { fprintf(f, ",\n  \"lockpic\": "); put_str(f, g_cfg.lockpic); }
     if (g_cfg.brightness >= 0) fprintf(f, ",\n  \"brightness\": %d", g_cfg.brightness);
+    if (g_cfg.grid_cols) fprintf(f, ",\n  \"grid_cols\": %d", g_cfg.grid_cols);
+    if (g_cfg.grid_rows) fprintf(f, ",\n  \"grid_rows\": %d", g_cfg.grid_rows);
+    if (g_cfg.tile_style[0]) { fprintf(f, ",\n  \"tile_style\": "); put_str(f, g_cfg.tile_style); }
+    if (g_cfg.tile_labels[0]) { fprintf(f, ",\n  \"tile_labels\": "); put_str(f, g_cfg.tile_labels); }
+    if (g_cfg.tile_digits[0]) { fprintf(f, ",\n  \"tile_digits\": "); put_str(f, g_cfg.tile_digits); }
+    if (g_cfg.start_tab[0]) { fprintf(f, ",\n  \"start_tab\": "); put_str(f, g_cfg.start_tab); }
+    if (g_cfg.last_tab > 0) fprintf(f, ",\n  \"last_tab\": %d", g_cfg.last_tab);
+    if (g_cfg.wall_dim > 0) fprintf(f, ",\n  \"wall_dim\": %d", g_cfg.wall_dim);
+    // Write custom tabs whenever modified from defaults
+    int tabs_custom = g_cat_n != CAT_BUILTIN;
+    for (int i = 0; !tabs_custom && i < CAT_BUILTIN; i++)
+        if (strcmp(g_cat_names[i], CAT_DEFAULTS[i])) tabs_custom = 1;
+    if (tabs_custom) {
+        fprintf(f, ",\n  \"tabs\": [");
+        for (int i = 0; i < g_cat_n; i++) { if (i) fputs(", ", f); put_str(f, g_cat_names[i]); }
+        fputc(']', f);
+    }
+    int has_always = 0, has_hidden = 0;
+    for (int i = 0; i < g_cat_n; i++) { if (g_cat_vis[i] == CAT_VIS_ALWAYS) has_always = 1; if (g_cat_vis[i] == CAT_VIS_HIDDEN) has_hidden = 1; }
+    if (has_always) {
+        fprintf(f, ",\n  \"tabs_always\": [");
+        int k = 0;
+        for (int i = 0; i < g_cat_n; i++) if (g_cat_vis[i] == CAT_VIS_ALWAYS) { if (k++) fputs(", ", f); put_str(f, g_cat_names[i]); }
+        fputc(']', f);
+    }
+    if (has_hidden) {
+        fprintf(f, ",\n  \"tabs_hidden\": [");
+        int k = 0;
+        for (int i = 0; i < g_cat_n; i++) if (g_cat_vis[i] == CAT_VIS_HIDDEN) { if (k++) fputs(", ", f); put_str(f, g_cat_names[i]); }
+        fputc(']', f);
+    }
     fprintf(f, ",\n  \"counts\": {");
     first = 1;
     for (int i = 0; i < g_napps; i++)
@@ -773,7 +996,7 @@ void cfg_save(void)
     else { unlink(tmp); fprintf(stderr, "launcher: config not saved (%s)\n", strerror(errno)); }
 }
 
-void cfg_set_cat(app_t *a, int cat) { a->cat = (cat + CAT_N) % CAT_N; cfg_save(); }
+void cfg_set_cat(app_t *a, int cat) { a->cat = (cat + g_cat_n) % g_cat_n; cfg_save(); }
 
 // ---- APPLaunch settings (read only): ~/.config/cardputerzero/config.json ----
 // Settings > Apps stores 0 under each app's key for apps switched off. The launcher never writes it.
@@ -826,7 +1049,7 @@ void app_forget(const char *id)
         if (!strcmp(s_hidden[i], id)) { memmove(s_hidden[i], s_hidden[i + 1], (size_t)(s_nhidden - i - 1) * 64); s_nhidden--; i--; }
     int a = app_find(id);
     if (a >= 0) {
-        free(g_apps[a].ic36.px); free(g_apps[a].ic32.px); free(g_apps[a].ic25.px);
+        free(g_apps[a].ic36.px); free(g_apps[a].ic32.px); free(g_apps[a].ic25.px); free(g_apps[a].ic24.px);
         memmove(&g_apps[a], &g_apps[a + 1], sizeof(app_t) * (size_t)(g_napps - a - 1));
         g_napps--;
     }
