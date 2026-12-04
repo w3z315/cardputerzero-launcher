@@ -170,6 +170,7 @@ static void q_exec(int item)
         else {
             g_audio_muted = muted;
             q_vol = v; q_muted = muted;
+            st_cache_sound(v, muted);
             osd_show("Sound", v, muted);
         }
         break;

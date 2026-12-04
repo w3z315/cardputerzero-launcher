@@ -5,11 +5,13 @@
 
 // ---- settings.c ----
 enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO, SR_TEXT };   // TEXT: a line of a paragraph
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_TZ, P_ADBINFO, P_BT, P_BTSCAN, P_LICENSES, P_N };
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_TABS, P_TAB_EDIT, P_TAB_APPS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_TZ, P_ADBINFO, P_BT, P_BTSCAN, P_LICENSES, P_N };
 extern const char *const PAGE_TITLE[P_N];
 enum {
     I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SINK, I_SOUNDS,
-    I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
+    I_WALL, I_LOCKPIC, I_ACCENT, I_WALLDIM, I_COLS, I_ROWS, I_TSTYLE, I_TLABELS, I_TDIGITS, I_STARTTAB, I_RESET_LOOK, I_GRID_PREVIEW,
+    I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_TAB_ADD, I_TAB_OPEN, I_TAB_RENAME, I_TAB_VIS, I_TAB_POS, I_TAB_APP, I_TAB_DEL, I_TAB_RESET,
+    I_RESET_PICKS, I_RESET_COUNTS,
     I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH,
     I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_TZ, I_UPD_CHECK, I_UPD_RUN, I_ADB, I_BATTOFF,
     I_BT_POWER, I_BT_DISC, I_BT_NAME, I_BT_NAMED, I_BT_DEV, I_BT_REMOVE, I_BT_SCAN, I_BT_RESET, I_BT_RESCAN, I_BT_PAIR, I_BT_AGENT
@@ -17,15 +19,20 @@ enum {
 typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
 extern srow_t st_rows[600];
 extern int st_n, st_page, st_sel, st_confirm, st_preview;
-// text entry (Wi-Fi password, hidden SSID): masked by default, TAB shows it
-enum { TI_NONE, TI_PW, TI_HSSID, TI_HPW, TI_SUDO, TI_BTNAME, TI_BTPIN };
+// text entry (Wi-Fi password, hidden SSID, Bluetooth, custom tab names): masked for passwords, TAB toggles
+enum { TI_NONE, TI_PW, TI_HSSID, TI_HPW, TI_SUDO, TI_BTNAME, TI_BTPIN, TI_CAT_ADD, TI_CAT_RENAME };
 extern int ti_purpose, ti_show;
 extern char ti_buf[64], ti_ssid[64];
+extern int g_no_preload;
 void open_settings(int page);
 void st_go(int page);
 int st_back(void);   // 0 when leaving the settings
 void build_settings(void);
 void st_busy(const char *what);
+void st_loading(int page, const char *what);
+void st_cache_sound(int vol, int muted);
+int settings_preloading(void);
+void settings_preload_shutdown(void);
 void key_settings(int code, int repeat);
 void draw_settings(void);
 void settings_hints(void);
@@ -60,6 +67,7 @@ int upd_status(char *txt, size_t cap);
 typedef struct { int ok, ntp, ntp_sync, ext5v, grove5v, adb_active, adb_enabled; char tz[48]; } sysinfo_t;
 extern sysinfo_t sy;
 int led_set(const char *name, int on);
+void sys_fetch(sysinfo_t *dst);
 void sys_refresh(void);
 enum { SU_NONE, SU_NTP_ON, SU_NTP_OFF, SU_SETTIME, SU_SETTZ, SU_ADB_ON, SU_ADB_OFF };
 extern int su_pending;

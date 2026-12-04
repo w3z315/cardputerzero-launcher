@@ -74,18 +74,16 @@ void draw_osd(void)
 
 void pill(int x, int y, int w, int h, uint32_t c) { gfx_rrect(x, y, w, h, h / 2.f, c); }
 
-static int hdr_tabs_width(const font_t *f, int gap, int arrows, int pills, int shorten)
+static int hdr_tabs_width(const font_t *f, int gap, int arrows, int pills, int shorten, const int *vis, int lo, int hi)
 {
     int w = 3;
     if (pills) w += gfx_text_w(F_TAB, "Q") + 6 + 6 + gfx_text_w(F_TAB, "E") + 6 + 6;
     else w += gfx_text_w(F_TAB, "Q") + 4 + gfx_text_w(F_TAB, "E") + 4;
     if (arrows) w += (gfx_text_w(f, "‹") + 3) * 2;
-    int first = 1;
-    for (int i2 = 0; i2 < TAB_N; i2++) {
-        if (!tab_shown(i2)) continue;
-        const char *l = shorten && i2 == 3 ? "Tools" : TAB_LABEL[i2];
-        w += gfx_text_w(f, l) + (first ? 0 : gap < 0 ? -gap : gap * 2 + gfx_text_w(f, "·"));
-        first = 0;
+    for (int k = lo; k <= hi; k++) {
+        const char *l = tab_label(vis[k]);
+        (void)shorten;
+        w += gfx_text_w(f, l) + (k == lo ? 0 : gap < 0 ? -gap : gap * 2 + gfx_text_w(f, "·"));
     }
     return w;
 }
@@ -103,8 +101,16 @@ static void draw_hdr_badge(int *rx, int min_x, const char *txt, uint32_t bg, uin
 void draw_header(void)
 {
     gfx_rect(0, 0, SCR_W, HEAD_H, C_HEAD);
-    // Reserve at least what the most compact tab variant needs so badges never overlap the tabs.
-    int min_x = hdr_tabs_width(F_COND10, -4, 0, 0, 1) + 6;
+    int vis[TAB_MAX], nvis = 0, cur = 0;
+    for (int i2 = 0; i2 < tab_n(); i2++) {
+        if (!tab_shown(i2)) continue;
+        if (i2 == tab) cur = nvis;
+        vis[nvis++] = i2;
+    }
+    if (!nvis) { vis[0] = TAB_FAV; nvis = 1; cur = 0; }
+    // Reserve at least what the most compact tab variant needs (capped when many custom tabs exist).
+    int all_min = hdr_tabs_width(F_COND10, -4, 0, 0, 1, vis, 0, nvis - 1) + 6;
+    int min_x = all_min > 190 ? 190 : all_min;
     // right: battery + clock + compact status indicators (highest priority first)
     int rx = SCR_W - 3;
     if (batt_pct >= 0) {
@@ -138,45 +144,57 @@ void draw_header(void)
         rx -= 4;
     }
     rx -= 1;
-    // left: "Q ‹  ★ · Alle · …  › E". Try the roomiest variant that fits next to clock and battery.
-    // gap: space either side of the "·" separator; gap < 0: no separator, -gap px of space instead
+    // left: "Q ‹  ★ · All · …  › E". Try the roomiest variant that fits all tabs; if custom tabs
+    // exceed the bar width, slide a window around the active tab with ‹/› indicators.
     struct { const font_t *f; int gap, arrows, pills, shorten; } v[] = {
         {F_SMALL, 5, 1, 1, 0}, {F_TAB, 5, 1, 1, 0}, {F_TAB, 4, 0, 1, 0}, {F_TAB, -7, 0, 1, 0},
         {F_TAB, -6, 0, 1, 1}, {F_TAB, 3, 0, 0, 1}, {F_COND10, -4, 0, 0, 1}};
-    int pick = 6;
-    const char *labels[TAB_N];
+    int pick = -1, lo = 0, hi = nvis - 1, show_l = 0, show_r = 0;
     for (int k = 0; k < 7; k++) {
-        if (hdr_tabs_width(v[k].f, v[k].gap, v[k].arrows, v[k].pills, v[k].shorten) <= rx - 2) { pick = k; break; }
+        if (hdr_tabs_width(v[k].f, v[k].gap, v[k].arrows, v[k].pills, v[k].shorten, vis, 0, nvis - 1) <= rx - 2) {
+            pick = k;
+            show_l = show_r = v[k].arrows;
+            break;
+        }
+    }
+    if (pick < 0) {
+        pick = 6;
+        lo = hi = cur;
+        for (;;) {
+            int grew = 0;
+            if (hi + 1 < nvis && hdr_tabs_width(F_COND10, -5, 1, 0, 1, vis, lo, hi + 1) <= rx - 2) { hi++; grew = 1; }
+            if (lo > 0 && hdr_tabs_width(F_COND10, -5, 1, 0, 1, vis, lo - 1, hi) <= rx - 2) { lo--; grew = 1; }
+            if (!grew) break;
+        }
+        show_l = lo > 0;
+        show_r = hi + 1 < nvis;
     }
     const font_t *f = v[pick].f;
     int gap = v[pick].gap, x = 3;
-    for (int i2 = 0; i2 < TAB_N; i2++) labels[i2] = v[pick].shorten && i2 == 3 ? "Tools" : TAB_LABEL[i2];
     if (v[pick].pills) {   // key pill in the hint-bar style, vertically centred like the tab pills
         int kw = gfx_text_w(F_TAB, "Q");
         gfx_rrect(x, 2, kw + 6, 14, 3, C_PILL);
         gfx_text(F_TAB, x + 3, 13, "Q", C_TEXT);
         x += kw + 6 + 6;
     } else { gfx_text(F_TAB, x, 13, "Q", C_MUTED); x += gfx_text_w(F_TAB, "Q") + 4; }
-    if (v[pick].arrows) { gfx_text(f, x, 13, "‹", C_MUTED); x += gfx_text_w(f, "‹") + 3; }
-    int first = 1;
-    for (int i2 = 0; i2 < TAB_N; i2++) {
-        if (!tab_shown(i2)) continue;
-        if (!first) {
+    if (show_l) { gfx_text(f, x, 13, "‹", C_MUTED); x += gfx_text_w(f, "‹") + 3; }
+    for (int k = lo; k <= hi; k++) {
+        if (k > lo) {
             if (gap < 0) x += -gap;
             else { x += gap; gfx_text(f, x, 13, "·", C_MUTED); x += gfx_text_w(f, "·") + gap; }
         }
-        first = 0;
-        int w = gfx_text_w(f, labels[i2]);
-        if (i2 == tab) {
+        const char *lbl = tab_label(vis[k]);
+        int w = gfx_text_w(f, lbl);
+        if (vis[k] == tab) {
             pill(x - 3, 2, w + 6, 14, C_ACCENT);
-            gfx_text(f, x, 13, labels[i2], C_ONACC);
+            gfx_text(f, x, 13, lbl, C_ONACC);
         } else {
-            gfx_text(f, x, 13, labels[i2], C_TEXT);
+            gfx_text(f, x, 13, lbl, C_TEXT);
         }
         x += w;
     }
     x += 6;
-    if (v[pick].arrows) { gfx_text(f, x, 13, "›", C_MUTED); x += gfx_text_w(f, "›") + 3; }
+    if (show_r) { gfx_text(f, x, 13, "›", C_MUTED); x += gfx_text_w(f, "›") + 3; }
     if (v[pick].pills) {
         int kw = gfx_text_w(F_TAB, "E");
         gfx_rrect(x, 2, kw + 6, 14, 3, C_PILL);
@@ -240,7 +258,7 @@ void draw_hints(const char *k1, const char *t1, const char *k2, const char *t2, 
 void draw_app_icon(app_t *a, int idx, int x, int y, int size)
 {
     app_icons(a);
-    if (a->ic_state == 1) gfx_icon(size >= 36 ? &a->ic36 : size >= 32 ? &a->ic32 : &a->ic25, x, y);
+    if (a->ic_state == 1) gfx_icon(size >= 36 ? &a->ic36 : size >= 32 ? &a->ic32 : size >= 25 ? &a->ic25 : &a->ic24, x, y);
     else gfx_initials(a->name, x, y, size, (uint32_t)idx * 2654435761u >> 7);
 }
 

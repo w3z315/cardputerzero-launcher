@@ -293,6 +293,47 @@ def flow_sound_tz_shift(binary):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def flow_grid_customization(binary):
+    tmp_dump = tempfile.mkdtemp(prefix="launcher-grid-")
+    dump = os.path.join(tmp_dump, "view.txt")
+    r = Run(binary, env={"LAUNCHER_DUMP_VIEW": dump})
+    try:
+        # Settings → Look: Columns 5→4, Rows 2→3, Style glass→minimal, Labels always→selected, Digits always→fav
+        r.keys("p", "x", "x", "x", "ok", "left", "x", "right", "x", "left", "x", "right", "x", "right")
+        cfg_txt = open(os.path.join(r.home, ".config", "cardputerzero-launcher", "config.json")).read()
+        check("grid customization saves cols/rows/style/labels/digits",
+              '"grid_cols": 4' in cfg_txt and '"grid_rows": 3' in cfg_txt and '"tile_style": "minimal"' in cfg_txt
+              and '"tile_labels": "selected"' in cfg_txt and '"tile_digits": "fav"' in cfg_txt, cfg_txt[-300:])
+        # Live preview with OK and return with any key
+        r.keys("ok", "esc", "esc", "esc", "e")
+        view_line = open(dump).read().strip() if os.path.exists(dump) else ""
+        # Format: "All az app1 app2 ... app12" → 2 header tokens + 12 apps on page 1
+        check("4x3 grid renders 12 apps per page on All tab", len(view_line.split()) == 14, view_line)
+    finally:
+        r.close()
+        shutil.rmtree(tmp_dump, ignore_errors=True)
+
+
+def flow_custom_tabs(binary):
+    tmp_dump = tempfile.mkdtemp(prefix="launcher-tabs-")
+    dump = os.path.join(tmp_dump, "view.txt")
+    r = Run(binary, env={"LAUNCHER_DUMP_VIEW": dump})
+    try:
+        # Settings → Apps → Tabs & categories → + Add category "Dev"
+        r.keys("p", "x", "x", "x", "x", "ok", "x", "ok", "ok", "shift+d", "e", "v", "ok")
+        check("adding custom category opens Edit category", r.state().get("page") == "Edit_category", r.state())
+        # Assign first app to Dev, return to grid, switch to Dev tab via Q
+        r.keys("x", "x", "x", "ok", "ok", "esc", "esc", "esc", "esc", "esc", "q")
+        cfg_txt = open(os.path.join(r.home, ".config", "cardputerzero-launcher", "config.json")).read()
+        check("custom tab and app assignment saved to config.json",
+              '"tabs":' in cfg_txt and '"Dev"' in cfg_txt and '"categories":' in cfg_txt, cfg_txt[-400:])
+        view_line = open(dump).read().strip() if os.path.exists(dump) else ""
+        check("custom tab appears in grid with assigned app", view_line.startswith("Dev ") and len(view_line.split()) >= 3, view_line)
+    finally:
+        r.close()
+        shutil.rmtree(tmp_dump, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--bin", default=os.path.join(HERE, "..", "build", "cardputerzero-launcher"))
@@ -305,7 +346,8 @@ def main():
             ap.error("%s not found, run make first" % b)
     static_checks(binary)
     for flow in (flow_settings_sudo, flow_lock_mode, flow_battery, flow_broken_config, flow_bluetooth,
-                 flow_quick_controls, flow_device_keys_and_reload, flow_sound_tz_shift):
+                 flow_quick_controls, flow_device_keys_and_reload, flow_sound_tz_shift,
+                 flow_grid_customization, flow_custom_tabs):
         try:
             flow(flows_bin)
         except RuntimeError as e:   # the launcher died: a sanitizer report is in its log

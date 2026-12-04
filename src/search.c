@@ -58,7 +58,7 @@ void draw_search(long long now)
         }
         draw_name_line(42, y + 14, ap->name, 264 - sw, C_TEXT, query);
         char sub[240];
-        snprintf(sub, sizeof sub, "%s%s%s%s%s · %s", CAT_NAMES[ap->cat], app_hidden(ap) ? " · hidden" : "",
+        snprintf(sub, sizeof sub, "%s%s%s%s%s · %s", cat_name(ap->cat), app_hidden(ap) ? " · hidden" : "",
                  ap->terminal ? " · terminal, APPLaunch only" : "", ap->needs_cap ? " · needs " : "", ap->needs_cap ? ap->needs_cap : "",
                  ap->comment[0] ? ap->comment : ap->id);
         gfx_text_fit(F_SMALL, 42, y + 28, sub, 266, C_MUTED);
