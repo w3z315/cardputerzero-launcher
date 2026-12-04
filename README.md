@@ -10,7 +10,9 @@ It is a single C program with no dependencies beyond libc and libm. It draws str
 
 This is a community project, not affiliated with M5Stack.
 
-![M5Stack CardputerZero showing the CardputerZero Launcher](screenshots/hero.jpg)
+| CardputerZero | CardputerZero Transparent Black |
+|---|---|
+| ![M5Stack CardputerZero showing the CardputerZero Launcher](screenshots/hero.jpg) | ![M5Stack CardputerZero Transparent Black edition showing the CardputerZero Launcher](screenshots/hero-translucent.jpg) |
 
 | Favourites | All apps | Search |
 |---|---|---|
