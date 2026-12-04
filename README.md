@@ -220,14 +220,16 @@ journalctl --user -u cardputerzero-launcher -b --no-pager | tail -50
 On a PC with Docker or Podman, cross-compiled for arm64:
 
 ```sh
-./build.sh 0.5.1          # writes dist/cardputerzero-launcher_0.5.1_arm64.deb
+./build.sh                # writes dist/cardputerzero-launcher_<version>_arm64.deb
 ```
 
 On the device itself (needs `gcc` and `make`):
 
 ```sh
-make deb VERSION=0.5.1
+make deb
 ```
+
+The version comes from `src/main.c`; `./build.sh 0.6.0` or `make deb VERSION=0.6.0` override it.
 
 `make` alone builds a binary for the machine you are on. On a Linux PC you can run that binary in a simulator and take screenshots without a device:
 

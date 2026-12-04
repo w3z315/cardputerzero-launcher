@@ -1,18 +1,31 @@
-# make: build for the host. ./build.sh <version>: arm64 cross build and .deb.
-# make deb VERSION=x: build the .deb natively on the device.
+# make              host build: build/cardputerzero-launcher (simulator, checks, screenshots)
+# make cross        arm64 build with aarch64-linux-gnu-gcc: build/arm64/cardputerzero-launcher
+# make deb          .deb natively on the device (gcc there); ./build.sh cross-builds it in a container
+# make clean
+#
+# One list of sources and one set of flags for every build; VERSION comes from src/main.c.
 CC ?= gcc
 CFLAGS ?= -O2 -g
-CFLAGS += -Wall -Wextra -std=gnu11 -funsigned-char
+WARN = -Wall -Wextra -std=gnu11 -funsigned-char
 SRC = src/main.c src/gfx.c src/apps.c src/wall.c src/sys.c src/pkg.c
-VERSION ?= 0.5.1
+DEPS = $(SRC) $(wildcard src/*.h src/*.inc)
+LIBS = -lm
+VERSION ?= $(shell sed -n 's/^\#define VERSION "\(.*\)"/\1/p' src/main.c)
+BUILD ?= build
 
-build/cardputerzero-launcher: $(SRC) src/launcher.h src/font_data.h src/settings.inc src/net.inc src/system.inc src/bt.inc
-	@mkdir -p build
-	$(CC) $(CFLAGS) -o $@ $(SRC) -lm
+$(BUILD)/cardputerzero-launcher: $(DEPS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $(SRC) $(LIBS)
+
+cross:
+	$(MAKE) BUILD=build/arm64 CC=aarch64-linux-gnu-gcc CFLAGS=-O2
 
 deb:
 	CC=gcc STRIP=strip sh packaging/build-deb.sh $(VERSION)
 
+version:
+	@echo $(VERSION)
+
 clean:
 	rm -rf build dist
-.PHONY: deb clean
+.PHONY: cross deb version clean

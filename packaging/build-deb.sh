@@ -1,12 +1,14 @@
 #!/bin/sh
-# Usage: build-deb.sh <version>. Compile for arm64 and pack cardputerzero-launcher_<ver>_arm64.deb.
+# Usage: build-deb.sh [version] (default: VERSION in src/main.c). Compile for arm64 and pack cardputerzero-launcher_<ver>_arm64.deb.
 set -eu
-VERSION="$1"
 cd "$(dirname "$0")/.."
+VERSION="${1:-$(make -s version)}"
 out="$PWD/dist"
 mkdir -p "$out" /tmp/zb
-"${CC:-aarch64-linux-gnu-gcc}" -O2 -Wall -Wextra -std=gnu11 -funsigned-char -o /tmp/zb/cardputerzero-launcher \
-    src/main.c src/gfx.c src/apps.c src/wall.c src/sys.c src/pkg.c -lm
+# the Makefile holds the sources and flags; a fresh build directory so no host objects are reused
+rm -rf /tmp/zb/bin
+make -s BUILD=/tmp/zb/bin CC="${CC:-aarch64-linux-gnu-gcc}" CFLAGS=-O2
+cp /tmp/zb/bin/cardputerzero-launcher /tmp/zb/cardputerzero-launcher
 "${STRIP:-aarch64-linux-gnu-strip}" /tmp/zb/cardputerzero-launcher
 root=/tmp/zb/pkgroot
 rm -rf "$root"

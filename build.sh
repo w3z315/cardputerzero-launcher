@@ -1,8 +1,8 @@
 #!/bin/sh
 # Cross-build for arm64 in Docker or Podman and write dist/cardputerzero-launcher_<version>_arm64.deb.
 set -eu
-VERSION="${1:-0.5.1}"
 cd "$(dirname "$0")"
+VERSION="${1:-$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' src/main.c)}"
 DOCKER="${DOCKER:-$(command -v docker || command -v podman)}"
 IMAGE=cardputerzero-launcher-build
 "$DOCKER" build -q -t "$IMAGE" packaging >/dev/null
