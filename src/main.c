@@ -650,7 +650,10 @@ static void draw_tile(int pos, int x, int y)
     if (ink_w(nf.f, nf.l1) > TILE_TEXT_W) gfx_text_fit(nf.f, x + 3, b1, nf.l1, TILE_TEXT_W, tc);
     else gfx_text_center(nf.f, cx, b1, nf.l1, tc);
     if (nf.lines == 2) gfx_text_center(nf.f, cx, b2, nf.l2, tc);
-    if (app_is_new(ap)) {   // newly installed, never started: small accent dot top right
+    if (ap->terminal) {   // needs a terminal, which only APPLaunch has: dimmed, with a ">_" mark
+        gfx_dim(x + (TILE_W - TILE_ICON) / 2, y + TILE_ICON_Y, TILE_ICON, TILE_ICON, 110);
+        gfx_text(F_COND9, x + TILE_W - 14, y + 11, ">_", C_MUTED);
+    } else if (app_is_new(ap)) {   // newly installed, never started: small accent dot top right
         gfx_rrect(x + TILE_W - 10, y + 5, 6, 6, 3, C_ACCENT);
     }
     int sugg = tab == TAB_FAV && view_sugg[tab_page[tab] * 10 + pos];
@@ -756,8 +759,8 @@ static void draw_search(long long now)
         }
         draw_name_line(42, y + 14, ap->name, 264 - sw, C_TEXT, query);
         char sub[240];
-        snprintf(sub, sizeof sub, "%s%s%s%s · %s", CAT_NAMES[ap->cat], app_hidden(ap) ? " · hidden" : "",
-                 ap->needs_cap ? " · needs " : "", ap->needs_cap ? ap->needs_cap : "",
+        snprintf(sub, sizeof sub, "%s%s%s%s%s · %s", CAT_NAMES[ap->cat], app_hidden(ap) ? " · hidden" : "",
+                 ap->terminal ? " · terminal, APPLaunch only" : "", ap->needs_cap ? " · needs " : "", ap->needs_cap ? ap->needs_cap : "",
                  ap->comment[0] ? ap->comment : ap->id);
         gfx_text_fit(F_SMALL, 42, y + 28, sub, 266, C_MUTED);
     }
@@ -1296,7 +1299,7 @@ static void launch(int idx)
         open_settings(P_MAIN);
         return;
     }
-    if (a->terminal) { show_toast("Terminal apps are not supported yet"); return; }
+    if (a->terminal) { show_toast("Terminal app: starts only in APPLaunch"); return; }
     a->count++;
     a->last_used = (long long)time(NULL);
     snprintf(g_cfg.last, sizeof g_cfg.last, "%s", a->id);

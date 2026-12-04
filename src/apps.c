@@ -169,7 +169,7 @@ static const struct builtin {
     {"launcher-settings", "Settings", "", "share/images/setting_100.png",
      "Display, lock, sound, look, apps, info", "", 0},
     {"applaunch-settings", "Old launcher", "M5CardputerZero-APPLaunch", "share/images/launcher_brand_logo.png",
-     "APPLaunch and its settings · hold ESC 1.5 s to return", "", 0},
+     "APPLaunch and its settings · hold ESC 1.5 s to return", "", 1},   // hidden: Settings cover it now
     {"applaunch-store", "Store", "M5CardputerZero-AppStore", "share/images/store_100.png",
      "App Store", "app_Store", 0},
     {"applaunch-calculator", "Calculator", "M5CardputerZero-Calculator", "share/images/math_100.png",
