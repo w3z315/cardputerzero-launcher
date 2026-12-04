@@ -1,0 +1,8 @@
+build/
+dist/
+*.deb
+*.o
+.env
+.claude/
+testdata/
+__pycache__/

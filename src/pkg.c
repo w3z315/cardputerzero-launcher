@@ -1,0 +1,144 @@
+// Debian package lookups and removal for "Deinstallieren …". Nothing goes through a shell: every
+// command runs via execv with a fixed argument array, and package names are checked first.
+#include "launcher.h"
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+// Test hooks for the simulator: replacement programs for dpkg-query and sudo.
+static const char *dpkg_query(void) { const char *p = getenv("LAUNCHER_DPKG_QUERY"); return p && *p ? p : "/usr/bin/dpkg-query"; }
+static const char *sudo_bin(void) { const char *p = getenv("LAUNCHER_SUDO"); return p && *p ? p : "/usr/bin/sudo"; }
+
+int pkg_name_ok(const char *s)   // Debian policy: [a-z0-9][a-z0-9.+-]+
+{
+    size_t n = strlen(s);
+    if (n < 2 || n > 100 || !(islower((unsigned char)s[0]) || isdigit((unsigned char)s[0]))) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!(islower((unsigned char)s[i]) || isdigit((unsigned char)s[i]) || s[i] == '.' || s[i] == '+' || s[i] == '-'))
+            return 0;
+    return 1;
+}
+
+// Run argv, optionally feeding `input` on stdin; collect stdout+stderr into out. Returns the exit
+// code, or -1 on failure / timeout (the child is killed after timeout_ms).
+int run_cmd(char *const argv[], const char *input, char *out, size_t cap, int timeout_ms)
+{
+    int in[2], o[2];
+    if (pipe(in) || pipe(o)) return -1;
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        dup2(in[0], 0); dup2(o[1], 1); dup2(o[1], 2);
+        close(in[0]); close(in[1]); close(o[0]); close(o[1]);
+        setenv("LC_ALL", "C", 1);
+        setenv("DEBIAN_FRONTEND", "noninteractive", 1);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(in[0]); close(o[1]);
+    if (input) { ssize_t w = write(in[1], input, strlen(input)); (void)w; }
+    close(in[1]);
+    fcntl(o[0], F_SETFL, O_NONBLOCK);
+    size_t n = 0;
+    if (cap) out[0] = 0;
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int status = 0, done = 0;
+    for (;;) {
+        char buf[512];
+        ssize_t r;
+        while ((r = read(o[0], buf, sizeof buf)) > 0)
+            for (ssize_t i = 0; i < r; i++) if (n + 1 < cap) { out[n++] = buf[i]; out[n] = 0; }
+        if (done) break;
+        if (waitpid(pid, &status, WNOHANG) == pid) { done = 1; continue; }   // one more read for the rest
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        if ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000 > timeout_ms) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+            close(o[0]);
+            return -1;
+        }
+        usleep(20000);
+    }
+    close(o[0]);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// Which package installed this file? 0 and pkg on success.
+int pkg_of_file(const char *path, char *pkg, size_t cap)
+{
+    char out[1024];
+    char *argv[] = {(char *)dpkg_query(), "-S", (char *)path, NULL};
+    if (run_cmd(argv, NULL, out, sizeof out, 15000) != 0) return -1;
+    char *colon = strchr(out, ':');   // "package: /path" (or "pkg:arch: /path")
+    if (!colon) return -1;
+    *colon = 0;
+    if (!pkg_name_ok(out) || strchr(out, ',')) return -1;   // diversions list several packages
+    snprintf(pkg, cap, "%s", out);
+    return 0;
+}
+
+// Version, installed size (KiB) and the other .desktop files of the package.
+int pkg_info(const char *pkg, pkg_info_t *pi)
+{
+    memset(pi, 0, sizeof *pi);
+    snprintf(pi->name, sizeof pi->name, "%s", pkg);
+    char out[4096];
+    char *a1[] = {(char *)dpkg_query(), "-W", "-f=${Version}\t${Installed-Size}\t${Priority}\t${Essential}\n", (char *)pkg, NULL};
+    if (run_cmd(a1, NULL, out, sizeof out, 15000) != 0) return -1;
+    char prio[32] = "", ess[16] = "";
+    if (sscanf(out, "%63[^\t]\t%ld\t%31[^\t]\t%15[^\n]", pi->version, &pi->size_kb, prio, ess) < 2) return -1;
+    pi->essential = !strcmp(ess, "yes") || !strcmp(prio, "required");
+    char *a2[] = {(char *)dpkg_query(), "-L", (char *)pkg, NULL};
+    if (run_cmd(a2, NULL, out, sizeof out, 15000) != 0) return 0;
+    for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) {
+        const char *b = strrchr(l, '/');
+        size_t n = strlen(l);
+        if (b && n > 8 && !strcmp(l + n - 8, ".desktop") && strstr(l, "/applications/") && pi->ndesktops < 8)
+            snprintf(pi->desktops[pi->ndesktops++], sizeof pi->desktops[0], "%.*s", (int)(strlen(b + 1) - 8), b + 1);
+    }
+    return 0;
+}
+
+// dpkg -r (not purge, no autoremove) through sudo. password NULL: only try without asking.
+// Returns 0 on success, 1 when sudo wants a password, 2 for a wrong password, -1 on other errors;
+// msg gets a short reason.
+int pkg_remove(const char *pkg, const char *password, char *msg, size_t cap)
+{
+    if (!pkg_name_ok(pkg)) { snprintf(msg, cap, "invalid package name"); return -1; }
+    char out[4096];
+    int rc;
+    if (!password) {
+        char *argv[] = {(char *)sudo_bin(), "-n", "--", "/usr/bin/dpkg", "-r", (char *)pkg, NULL};
+        rc = run_cmd(argv, NULL, out, sizeof out, 180000);
+        if (rc != 0 && (strstr(out, "password is required") || strstr(out, "a terminal is required"))) {
+            snprintf(msg, cap, "Password required");
+            return 1;
+        }
+    } else {
+        char in[160];
+        snprintf(in, sizeof in, "%s\n", password);
+        char *argv[] = {(char *)sudo_bin(), "-S", "-p", "", "--", "/usr/bin/dpkg", "-r", (char *)pkg, NULL};
+        rc = run_cmd(argv, in, out, sizeof out, 180000);
+        memset(in, 0, sizeof in);
+        if (rc != 0 && (strstr(out, "incorrect password") || strstr(out, "Sorry, try again") ||
+                        strstr(out, "no password was provided"))) {
+            snprintf(msg, cap, "Wrong password");
+            return 2;
+        }
+    }
+    if (rc == 0) { snprintf(msg, cap, "removed"); return 0; }
+    // last non-empty line of the output as the reason
+    char *last = NULL;
+    for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) if (*l) last = l;
+    snprintf(msg, cap, "%s", rc < 0 ? "timed out" : last ? last : "dpkg reported an error");
+    return -1;
+}

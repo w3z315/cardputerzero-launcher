@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Launcher
+Comment=Launcher with favourites, categories and search
+Exec=/usr/share/APPLaunch/bin/cardputerzero-launcher
+Terminal=false
+Icon=share/images/cardputerzero-launcher.png
+Type=Application

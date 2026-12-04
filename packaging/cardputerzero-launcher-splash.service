@@ -1,0 +1,14 @@
+# The boot logo (fb_load.service, from the CardputerZero image) holds the display until APPLaunch
+# or LaunchWizard runs. When this is the launcher, it ends fb_load once the launcher is up.
+# With APPLaunch as the launcher fb_load ends by itself and this does nothing.
+[Unit]
+Description=Release the boot logo for the launcher
+After=fb_load.service
+ConditionPathExists=/usr/sbin/fb_load
+
+[Service]
+Type=simple
+ExecStart=/usr/share/cardputerzero-launcher/splash-release.sh
+
+[Install]
+WantedBy=multi-user.target

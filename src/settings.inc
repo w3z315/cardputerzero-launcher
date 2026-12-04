@@ -1,0 +1,737 @@
+// The launcher's own settings (included into main.c). One list per page: group headers, values that
+// Z/C change directly, entries that open sub-pages, actions with confirmation, read-only info.
+// Shared values (dark_time, brightness, volume, visibility) are read from APPLaunch's config but
+// The launcher only ever writes its own ~/.config/cardputerzero-launcher/config.json.
+#include <dirent.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
+#include "net.inc"
+static void render(long long now);
+static void st_run(int id);
+static const char *key_char(int code);
+
+enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO };
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_N };
+static const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
+                                            "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
+                                            "Saved networks"};
+enum {
+    I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
+    I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
+    I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH
+};
+typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
+static srow_t st_rows[80];
+static int st_n, st_page, st_sel, st_top, st_stack[8], st_stack_sel[8], st_depth;
+static int st_confirm = 0, st_confirm_sel, st_preview, st_confirm_arg;   // confirm: row id waiting for "Ja"
+static char st_confirm_buf[160];
+// text entry (Wi-Fi password, hidden SSID): masked by default, TAB shows it
+enum { TI_NONE, TI_PW, TI_HSSID, TI_HPW };
+static int ti_purpose, ti_show;
+static char ti_buf[64], ti_ssid[64];
+static netinfo_t nw_info;
+static int nw_info_ok;
+static long long st_confirm_opened;
+static char st_pics[24][256];
+static int st_npics;
+
+static int lock_off_ms(void) { return (g_cfg.off_time > 0 ? g_cfg.off_time : 15) * 1000; }
+static int sounds_on(void) { return g_cfg.sounds != 0; }
+
+static void st_add(int type, int id, int arg, const char *label, const char *value)
+{
+    if (st_n >= (int)(sizeof st_rows / sizeof *st_rows)) return;
+    srow_t *r = &st_rows[st_n++];
+    r->type = type; r->id = id; r->arg = arg;
+    snprintf(r->label, sizeof r->label, "%s", label);
+    snprintf(r->value, sizeof r->value, "%s", value ? value : "");
+}
+
+static void read_line(const char *path, char *out, size_t cap)
+{
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    if (!fgets(out, (int)cap, f)) out[0] = 0;
+    fclose(f);
+    out[strcspn(out, "\n")] = 0;
+}
+
+static void scan_pictures(void)   // ~/Pictures/Sperrbilder/*.png
+{
+    st_npics = 0;
+    const char *home = getenv("HOME");
+    char dir[300];
+    snprintf(dir, sizeof dir, "%s/Pictures/Sperrbilder", home ? home : "/tmp");
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d)) && st_npics < 24) {
+        size_t n = strlen(e->d_name);
+        if (n > 4 && !strcasecmp(e->d_name + n - 4, ".png")) snprintf(st_pics[st_npics++], 256, "%s/%s", dir, e->d_name);
+    }
+    if (d) closedir(d);
+    for (int i = 1; i < st_npics; i++)
+        for (int j = i; j > 0 && strcmp(st_pics[j - 1], st_pics[j]) > 0; j--) {
+            char t[256]; memcpy(t, st_pics[j], 256); memcpy(st_pics[j], st_pics[j - 1], 256); memcpy(st_pics[j - 1], t, 256);
+        }
+}
+
+static const char *pic_label(const char *v, char *buf, size_t cap)
+{
+    if (!v[0] || !strcmp(v, "auto")) return "as lock screen";
+    if (!strcmp(v, "none")) return "none";
+    const char *b = strrchr(v, '/');
+    snprintf(buf, cap, "%s", b ? b + 1 : v);
+    char *dot = strrchr(buf, '.');
+    if (dot) *dot = 0;
+    return buf;
+}
+
+static const struct { const char *name; const char *hex; } ACCENTS[] = {
+    {"from picture", ""}, {"Amber", "#FFB02E"}, {"Pink", "#FF5ABE"}, {"Cyan", "#3CDCFF"},
+    {"Magenta", "#FF3CC8"}, {"Green", "#5AE68C"}, {"Violet", "#A07CFF"}};
+#define NACCENTS ((int)(sizeof ACCENTS / sizeof *ACCENTS))
+static int accent_idx(void)
+{
+    for (int i = 1; i < NACCENTS; i++) if (!strcasecmp(g_cfg.accent, ACCENTS[i].hex)) return i;
+    return 0;
+}
+
+static void fmt_secs(int s, char *out, size_t cap)
+{
+    if (s <= 0) snprintf(out, cap, "never");
+    else if (s < 60) snprintf(out, cap, "%d s", s);
+    else snprintf(out, cap, "%d min", s / 60);
+}
+
+static void build_settings(void)
+{
+    char v[96], b[64];
+    st_n = 0;
+    switch (st_page) {
+    case P_MAIN:
+        st_add(SR_PAGE, I_PAGE, P_DISPLAY, "Display & lock", "Brightness, lock");
+        st_add(SR_PAGE, I_PAGE, P_SOUND, "Sound", "Volume");
+        st_add(SR_PAGE, I_PAGE, P_NET, "Network", "Wi-Fi, Ethernet");
+        st_add(SR_PAGE, I_PAGE, P_LOOK, "Look", "Pictures, colour");
+        st_add(SR_PAGE, I_PAGE, P_APPS, "Apps", "Favourites, categories");
+        st_add(SR_PAGE, I_PAGE, P_INFO, "Info", "Battery, storage");
+        st_add(SR_HEAD, I_NONE, 0, "More", NULL);
+        st_add(SR_ACTION, I_HELP, 0, "Key help", "fn+H");
+        st_add(SR_ACTION, I_OLD, 0, "Open old launcher", "ESC 1.5 s returns");
+        break;
+    case P_DISPLAY: {
+        int bl = user_brightness();
+        snprintf(v, sizeof v, "%d %%", bl);
+        st_add(SR_HEAD, I_NONE, 0, "Display", NULL);
+        st_add(SR_VALUE, I_BRIGHT, 0, "Brightness", v);
+        st_add(SR_HEAD, I_NONE, 0, "When idle", NULL);
+        fmt_secs(g_cfg.dark_time >= 0 ? g_cfg.dark_time : g_al_dark_time >= 0 ? g_al_dark_time : 60, b, sizeof b);
+        snprintf(v, sizeof v, "%s%s", b, g_cfg.dark_time < 0 ? " (APPLaunch)" : "");
+        st_add(SR_VALUE, I_DARK, 0, "Dim after", v);
+        fmt_secs(g_cfg.dim_time >= 0 ? g_cfg.dim_time : 20, v, sizeof v);
+        st_add(SR_VALUE, I_DIMT, 0, "Then lock/off after", v);
+        const char *lk = g_cfg.lock[0] ? g_cfg.lock : "auto";
+        st_add(SR_VALUE, I_LOCKMODE, 0, "Lock", !strcmp(lk, "auto") ? "automatic" : !strcmp(lk, "manual") ? "hold TAB only" : "never");
+        fmt_secs(lock_off_ms() / 1000, v, sizeof v);
+        st_add(SR_VALUE, I_OFFT, 0, "Lock screen off after", v);
+        st_add(SR_VALUE, I_BLOFF, 0, "Display off", strcmp(g_cfg.backlight_off, "min") ? "fully dark" : "faint");
+        st_add(SR_HEAD, I_NONE, 0, "Now", NULL);
+        st_add(SR_ACTION, I_LOCKNOW, 0, "Lock now", "TAB 3 s");
+        break;
+    }
+    case P_NET: {
+        if (!nw_info_ok) { nm_info(&nw_info); nw_info_ok = 1; }
+        st_add(SR_HEAD, I_NONE, 0, "Wi-Fi", NULL);
+        st_add(SR_VALUE, I_WIFI_ON, 0, "Wi-Fi", nw_info.wifi_on ? "on" : "off");
+        st_add(SR_INFO, I_NONE, 0, "Connected to", nw_info.conn[0] ? nw_info.conn : "–");
+        if (nw_info.ip[0]) st_add(SR_INFO, I_NONE, 0, "IP address", nw_info.ip);
+        if (nw_info.gw[0]) st_add(SR_INFO, I_NONE, 0, "Gateway", nw_info.gw);
+        if (nw_info.dns[0]) st_add(SR_INFO, I_NONE, 0, "DNS", nw_info.dns);
+        st_add(SR_PAGE, I_PAGE, P_WIFI, "Scan networks", "connect");
+        st_add(SR_PAGE, I_PAGE, P_SAVED, "Saved networks", "forget");
+        st_add(SR_ACTION, I_HIDDEN_JOIN, 0, "Hidden network …", "enter SSID");
+        if (nw_info.conn[0]) st_add(SR_ACTION, I_DISCONNECT, 0, "Disconnect …", nw_info.conn);
+        st_add(SR_HEAD, I_NONE, 0, "Ethernet", NULL);
+        int eth = nm_eth_state(v, sizeof v);
+        st_add(SR_ACTION, I_ETH, eth, eth == 1 ? "Disconnect Ethernet …" : "Connect Ethernet", v);
+        break;
+    }
+    case P_WIFI:
+        st_add(SR_ACTION, I_RESCAN, 0, "Scan again", nw_n ? "" : "no networks found");
+        for (int i = 0; i < nw_n; i++) {
+            wifi_t *w = &nw_list[i];
+            if (w->inuse) snprintf(v, sizeof v, "✓ connected · %d %%", w->signal);
+            else snprintf(v, sizeof v, "%d %% · %s%s", w->signal, w->sec, w->saved ? " · saved" : "");
+            st_add(SR_ACTION, I_WIFI_NET, i, w->ssid, v);
+        }
+        break;
+    case P_SAVED:
+        nm_load_saved();
+        if (!nw_nsaved) st_add(SR_INFO, I_NONE, 0, "No saved Wi-Fi networks", "");
+        for (int i = 0; i < nw_nsaved; i++) st_add(SR_ACTION, I_SAVED, i, nw_saved[i].ssid, "forget …");
+        break;
+    case P_SOUND: {
+        int muted = 0, vol = vol_get(&muted);
+        if (vol < 0) snprintf(v, sizeof v, "not available");
+        else snprintf(v, sizeof v, "%d %%%s", vol, muted ? " (off)" : "");
+        st_add(SR_VALUE, I_VOL, 0, "Volume", v);
+        st_add(SR_VALUE, I_MUTE, 0, "Sound", vol < 0 ? "–" : muted ? "off" : "on");
+        st_add(SR_VALUE, I_SOUNDS, 0, "Lock and unlock sound", sounds_on() ? "on" : "off");
+        break;
+    }
+    case P_LOOK:
+        scan_pictures();
+        st_add(SR_VALUE, I_WALL, 0, "Background", pic_label(g_cfg.wallpaper, b, sizeof b));
+        st_add(SR_VALUE, I_LOCKPIC, 0, "Lock screen", !g_cfg.lockpic[0] || !strcmp(g_cfg.lockpic, "auto") ? "default" : pic_label(g_cfg.lockpic, b, sizeof b));
+        st_add(SR_VALUE, I_ACCENT, 0, "Accent colour", ACCENTS[accent_idx()].name);
+        st_add(SR_HEAD, I_NONE, 0, "Grid", NULL);
+        st_add(SR_VALUE, I_SORT, 0, "Sort order", sort_mode() == 0 ? "A–Z" : sort_mode() == 1 ? "most used" : "recently used");
+        st_add(SR_VALUE, I_FILL, 0, "Fill empty ★ slots", g_cfg.fill_favorites ? "on" : "off");
+        break;
+    case P_APPS:
+        st_add(SR_PAGE, I_PAGE, P_FAVS, "Arrange favourites", "10 slots");
+        st_add(SR_PAGE, I_PAGE, P_HIDDEN, "Visibility", "hide and unhide");
+        st_add(SR_PAGE, I_PAGE, P_CATS, "Categories", "per app");
+        st_add(SR_HEAD, I_NONE, 0, "Reset", NULL);
+        st_add(SR_ACTION, I_RESET_PICKS, 0, "Clear learned search", "");
+        st_add(SR_ACTION, I_RESET_COUNTS, 0, "Clear usage counters", "");
+        break;
+    case P_FAVS:
+        for (int i = 0; i < FAV_SLOTS; i++) {
+            int a = app_find(g_cfg.fav[i]);
+            char l[16];
+            snprintf(l, sizeof l, "Slot %d", (i + 1) % 10);
+            st_add(SR_VALUE, I_FAVSLOT, i, l, a >= 0 ? g_apps[a].name : g_cfg.fav[i][0] ? "missing" : "empty");
+        }
+        break;
+    case P_HIDDEN:
+        for (int i = 0; i < g_napps; i++)
+            st_add(SR_VALUE, I_HIDE, i, g_apps[i].name, app_hidden(&g_apps[i]) ? "hidden" : "visible");
+        break;
+    case P_CATS:
+        for (int i = 0; i < g_napps; i++) st_add(SR_VALUE, I_CAT, i, g_apps[i].name, CAT_NAMES[g_apps[i].cat]);
+        break;
+    case P_INFO: {
+        struct utsname u;
+        uname(&u);
+        st_add(SR_HEAD, I_NONE, 0, "Device", NULL);
+        read_line("/proc/device-tree/model", v, sizeof v);
+        st_add(SR_INFO, I_NONE, 0, "Model", v[0] ? v : "–");
+        st_add(SR_INFO, I_NONE, 0, "Kernel", u.release);
+        st_add(SR_INFO, I_NONE, 0, "Launcher", VERSION);
+        char t[64];
+        read_line("/sys/class/thermal/thermal_zone0/temp", t, sizeof t);
+        snprintf(v, sizeof v, "%.1f °C", atoi(t) / 1000.0);
+        st_add(SR_INFO, I_NONE, 0, "CPU temperature", t[0] ? v : "–");
+        double up = 0;
+        FILE *f = fopen("/proc/uptime", "r");
+        if (f) { if (fscanf(f, "%lf", &up) != 1) up = 0; fclose(f); }
+        snprintf(v, sizeof v, "%d h %02d min", (int)up / 3600, ((int)up / 60) % 60);
+        st_add(SR_INFO, I_NONE, 0, "Uptime", v);
+        st_add(SR_HEAD, I_NONE, 0, "Battery", NULL);
+        snprintf(v, sizeof v, "%d %%%s", batt_pct, batt_chg ? " · charging" : "");
+        st_add(SR_INFO, I_NONE, 0, "Charge", batt_pct >= 0 ? v : "–");
+        DIR *d = opendir("/sys/class/power_supply");
+        struct dirent *e;
+        while (d && (e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            char p[300], x[32];
+            snprintf(p, sizeof p, "/sys/class/power_supply/%s/voltage_now", e->d_name);
+            read_line(p, x, sizeof x);
+            if (x[0]) { snprintf(v, sizeof v, "%.2f V", atol(x) / 1e6); st_add(SR_INFO, I_NONE, 0, "Voltage", v); }
+            snprintf(p, sizeof p, "/sys/class/power_supply/%s/temp", e->d_name);
+            read_line(p, x, sizeof x);
+            if (x[0]) { snprintf(v, sizeof v, "%.1f °C", atoi(x) / 10.0); st_add(SR_INFO, I_NONE, 0, "Temperature", v); }
+            snprintf(p, sizeof p, "/sys/class/power_supply/%s/cycle_count", e->d_name);
+            read_line(p, x, sizeof x);
+            if (x[0]) st_add(SR_INFO, I_NONE, 0, "Charge cycles", x);
+            break;
+        }
+        if (d) closedir(d);
+        st_add(SR_HEAD, I_NONE, 0, "Storage", NULL);
+        long tot = 0, avail = 0;
+        if ((f = fopen("/proc/meminfo", "r"))) {
+            char l[128];
+            while (fgets(l, sizeof l, f)) { sscanf(l, "MemTotal: %ld", &tot); sscanf(l, "MemAvailable: %ld", &avail); }
+            fclose(f);
+        }
+        snprintf(v, sizeof v, "%ld of %ld MB free", avail / 1024, tot / 1024);
+        st_add(SR_INFO, I_NONE, 0, "Memory", v);
+        struct statvfs sv;
+        if (!statvfs("/", &sv)) {
+            snprintf(v, sizeof v, "%.1f of %.1f GB free", sv.f_bavail * (double)sv.f_frsize / 1e9, sv.f_blocks * (double)sv.f_frsize / 1e9);
+            st_add(SR_INFO, I_NONE, 0, "SD card", v);
+        }
+        long rss = 0;
+        if ((f = fopen("/proc/self/status", "r"))) {
+            char l[128];
+            while (fgets(l, sizeof l, f)) sscanf(l, "VmRSS: %ld", &rss);
+            fclose(f);
+        }
+        snprintf(v, sizeof v, "%.1f MB", rss / 1024.0);
+        st_add(SR_INFO, I_NONE, 0, "Launcher uses", v);
+        st_add(SR_HEAD, I_NONE, 0, "Network", NULL);
+        struct ifaddrs *ifa, *it;
+        int any = 0;
+        if (!getifaddrs(&ifa)) {
+            for (it = ifa; it; it = it->ifa_next) {
+                if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET || !strcmp(it->ifa_name, "lo")) continue;
+                char ip[INET_ADDRSTRLEN];
+                inet_ntop(AF_INET, &((struct sockaddr_in *)it->ifa_addr)->sin_addr, ip, sizeof ip);
+                st_add(SR_INFO, I_NONE, 0, it->ifa_name, ip);
+                any = 1;
+            }
+            freeifaddrs(ifa);
+        }
+        if (!any) st_add(SR_INFO, I_NONE, 0, "IP address", "not connected");
+        gethostname(v, sizeof v);
+        st_add(SR_INFO, I_NONE, 0, "Name", v);
+        break;
+    }
+    }
+    if (st_sel >= st_n) st_sel = st_n - 1;
+    while (st_sel > 0 && st_rows[st_sel].type == SR_HEAD) st_sel--;
+    if (st_rows[st_sel].type == SR_HEAD) st_sel++;
+}
+
+static void open_settings(int page)
+{
+    mode = M_SETTINGS;
+    st_page = page; st_sel = 0; st_top = 0; st_depth = 0; st_confirm = 0; st_preview = 0;
+    build_settings();
+}
+
+static void st_busy(const char *what);
+static void st_go(int page)
+{
+    if (page == P_WIFI) { st_busy("Scanning Wi-Fi …"); nm_scan(1); }
+    if (page == P_NET) nw_info_ok = 0;
+    if (st_depth < 8) { st_stack[st_depth] = st_page; st_stack_sel[st_depth] = st_sel; st_depth++; }
+    st_page = page; st_sel = 0; st_top = 0;
+    build_settings();
+}
+
+static int st_back(void)   // 0 when leaving the settings
+{
+    if (!st_depth) return 0;
+    st_depth--;
+    st_page = st_stack[st_depth]; st_sel = st_stack_sel[st_depth]; st_top = 0;
+    build_settings();
+    return 1;
+}
+
+// cycle through a list of ints
+static int step_in(const int *opts, int n, int cur, int dir)
+{
+    int i = 0;
+    while (i < n && opts[i] != cur) i++;
+    if (i == n) i = 0;
+    i += dir;
+    if (i < 0) i = 0;
+    if (i >= n) i = n - 1;
+    return opts[i];
+}
+
+static void st_change(srow_t *r, int dir)
+{
+    char m[120];
+    switch (r->id) {
+    case I_BRIGHT: {
+        int b = user_brightness() + dir * 10;
+        if (b < 10) b = 10;
+        if (b > 100) b = 100;
+        bl_write(b);
+        g_cfg.brightness = user_bl = b;
+        break;
+    }
+    case I_DARK: {
+        static const int o[] = {15, 30, 60, 120, 300, 600, 0};
+        int cur = g_cfg.dark_time >= 0 ? g_cfg.dark_time : g_al_dark_time >= 0 ? g_al_dark_time : 60;
+        g_cfg.dark_time = step_in(o, 7, cur, dir);
+        dark_ms = g_cfg.dark_time * 1000LL;
+        break;
+    }
+    case I_DIMT: {
+        static const int o[] = {5, 10, 20, 30, 60, 120};
+        g_cfg.dim_time = step_in(o, 6, g_cfg.dim_time >= 0 ? g_cfg.dim_time : 20, dir);
+        dim_ms = g_cfg.dim_time * 1000LL;
+        break;
+    }
+    case I_LOCKMODE: {
+        static const char *const k[3] = {"auto", "manual", "off"};
+        int i = 0;
+        while (i < 3 && strcmp(g_cfg.lock[0] ? g_cfg.lock : "auto", k[i])) i++;
+        i = (i + 3 + dir) % 3;
+        snprintf(g_cfg.lock, sizeof g_cfg.lock, "%s", k[i]);
+        break;
+    }
+    case I_OFFT: {
+        static const int o[] = {5, 10, 15, 30, 60};
+        g_cfg.off_time = step_in(o, 5, lock_off_ms() / 1000, dir);
+        break;
+    }
+    case I_VOL: {
+        int muted;
+        int v = vol_change(dir * 10, &muted);
+        if (v < 0) show_toast("Volume not available (wpctl)");
+        else if (sounds_on()) play_sound("select.mp3");   // hear the new level right away
+        return;
+    }
+    case I_MUTE: { int muted; vol_toggle_mute(&muted); return; }
+    case I_SOUNDS: g_cfg.sounds = !sounds_on(); break;
+    case I_WIFI_ON:
+        if (nw_info.wifi_on) { st_confirm = I_WIFI_ON; st_confirm_sel = 0; st_confirm_opened = now_ms(); return; }
+        st_run(I_WIFI_ON);
+        return;
+    case I_BLOFF: snprintf(g_cfg.backlight_off, sizeof g_cfg.backlight_off, "%s", strcmp(g_cfg.backlight_off, "min") ? "min" : "pwm0"); break;
+    case I_WALL: case I_LOCKPIC: {
+        // options: auto (APPLaunch's lock screen picture), the pictures in ~/Pictures/Sperrbilder, none
+        char *cur = r->id == I_WALL ? g_cfg.wallpaper : g_cfg.lockpic;
+        int n = st_npics + (r->id == I_WALL ? 2 : 1), i = 0;
+        if (cur[0] && strcmp(cur, "auto")) {
+            if (!strcmp(cur, "none")) i = n - 1;
+            else for (int k = 0; k < st_npics; k++) if (!strcmp(cur, st_pics[k])) i = k + 1;
+        }
+        i = (i + n + dir) % n;
+        if (i == 0) snprintf(cur, 256, "auto");
+        else if (r->id == I_WALL && i == n - 1) snprintf(cur, 256, "none");
+        else snprintf(cur, 256, "%s", st_pics[i - 1]);
+        if (r->id == I_WALL) wall_load(g_cfg.wallpaper, g_cfg.accent);   // live: the background shows behind
+        else lock_load(g_cfg.lockpic);
+        break;
+    }
+    case I_ACCENT: {
+        int i = (accent_idx() + NACCENTS + dir) % NACCENTS;
+        snprintf(g_cfg.accent, sizeof g_cfg.accent, "%s", ACCENTS[i].hex);
+        wall_load(g_cfg.wallpaper, g_cfg.accent);   // "aus dem Bild" takes it from the background again
+        break;
+    }
+    case I_SORT: snprintf(g_cfg.sort, sizeof g_cfg.sort, "%s", SORT_KEY[(sort_mode() + 3 + dir) % 3]); break;
+    case I_FILL: g_cfg.fill_favorites = !g_cfg.fill_favorites; break;
+    case I_FAVSLOT: {   // move the app one slot left/right (swap)
+        int to = r->arg + dir;
+        if (to < 0 || to >= FAV_SLOTS) return;
+        char t[64];
+        memcpy(t, g_cfg.fav[to], 64); memcpy(g_cfg.fav[to], g_cfg.fav[r->arg], 64); memcpy(g_cfg.fav[r->arg], t, 64);
+        st_sel += dir;
+        break;
+    }
+    case I_HIDE: app_toggle_hidden(&g_apps[r->arg]); break;
+    case I_CAT: cfg_set_cat(&g_apps[r->arg], g_apps[r->arg].cat + dir); break;
+    default: return;
+    }
+    (void)m;
+    cfg_save();
+    build_view();
+    build_settings();
+}
+
+static void st_busy(const char *what)   // show what is happening while a command runs
+{
+    render(now_ms());
+    gfx_rrect(60, 64, 200, 40, 10, C_HEAD);
+    gfx_rrect_stroke(60, 64, 200, 40, 10, 1.5f, C_ACCENT);
+    gfx_text_center(F_BOLD, 160, 89, what, C_TEXT);
+    fb_present();
+}
+
+static void wifi_connect(const char *ssid_in, const char *pw, int hidden)
+{
+    char msg[160], ssid[64];
+    snprintf(ssid, sizeof ssid, "%s", ssid_in);   // may point at ti_ssid, which is reused below
+    st_busy("Connecting …");
+    int rc = nm_connect(ssid, pw, hidden, msg, sizeof msg);
+    show_toast(msg);
+    if (rc == 2) {   // (wrong) password needed: ask (again)
+        ti_purpose = hidden ? TI_HPW : TI_PW;
+        snprintf(ti_ssid, sizeof ti_ssid, "%s", ssid);
+        ti_buf[0] = 0; ti_show = 0;
+    }
+    nw_info_ok = 0;
+    nm_scan(0);
+    build_settings();
+}
+
+static void st_run(int id)   // actions after confirmation (or without one)
+{
+    char out[1024];
+    switch (id) {
+    case I_WIFI_ON: {
+        const char *a[] = {"radio", "wifi", nw_info.wifi_on ? "off" : "on", NULL};
+        if (nm_run(a, out, sizeof out, 10000)) show_toast("Wi-Fi switch denied (polkit?)");
+        nw_info_ok = 0; build_settings(); break;
+    }
+    case I_DISCONNECT: {
+        const char *a[] = {"dev", "disconnect", "wlan0", NULL};
+        st_busy("Disconnecting …");
+        show_toast(nm_run(a, out, sizeof out, 15000) ? "Disconnect failed" : "Wi-Fi disconnected");
+        nw_info_ok = 0; build_settings(); break;
+    }
+    case I_SAVED: {
+        const char *a[] = {"con", "delete", "uuid", nw_saved[st_confirm_arg].uuid, NULL};
+        show_toast(nm_run(a, out, sizeof out, 10000) ? "Forget failed" : "Network forgotten");
+        build_settings(); break;
+    }
+    case I_ETH: {
+        const char *a[] = {"--wait", "10", "dev", "disconnect", "eth0", NULL};
+        st_busy("Disconnecting …");
+        show_toast(nm_run(a, out, sizeof out, 15000) ? "Ethernet: error" : "Ethernet disconnected");
+        build_settings(); break;
+    }
+    case I_LOCKNOW: lock_now(0); break;
+    case I_HELP: help_return = M_SETTINGS; help_page = 0; mode = M_HELP; break;
+    case I_OLD: { int a = app_find("applaunch-settings"); if (a >= 0) launch(a); else show_toast("Old launcher not found"); break; }
+    case I_RESET_PICKS: picks_clear(); cfg_save(); show_toast("Learned search cleared"); break;
+    case I_RESET_COUNTS:
+        for (int i = 0; i < g_napps; i++) { g_apps[i].count = 0; g_apps[i].last_used = 0; }
+        cfg_save(); build_view(); show_toast("Usage counters cleared"); break;
+    }
+}
+
+static const char *confirm_text(int id)
+{
+    switch (id) {
+    case I_WIFI_ON: return "Turn Wi-Fi off?\nConnections (SSH too) drop.";
+    case I_DISCONNECT: snprintf(st_confirm_buf, sizeof st_confirm_buf, "Disconnect Wi-Fi?\n%s", nw_info.conn); return st_confirm_buf;
+    case I_SAVED: snprintf(st_confirm_buf, sizeof st_confirm_buf, "Forget network?\n%s", nw_saved[st_confirm_arg].ssid); return st_confirm_buf;
+    case I_ETH: return "Disconnect Ethernet?";
+    case I_RESET_PICKS: return "Clear learned search?";
+    case I_RESET_COUNTS: return "Clear usage counters?\n“Recently used” restarts too.";
+    }
+    return "";
+}
+
+static void key_settings(int code, int repeat)
+{
+    if (st_preview) { st_preview = 0; return; }   // any key closes the picture preview
+    if (ti_purpose) {   // text entry
+        size_t n = strlen(ti_buf);
+        if (code == KEY_ESC) { memset(ti_buf, 0, sizeof ti_buf); ti_purpose = TI_NONE; return; }
+        if (code == KEY_TAB) { ti_show = !ti_show; return; }
+        if (code == KEY_BACKSPACE) { if (n) ti_buf[n - 1] = 0; return; }
+        if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_OK) {
+            if (repeat) return;
+            int p = ti_purpose;
+            ti_purpose = TI_NONE;
+            if (p == TI_HSSID) {
+                if (!n) return;
+                snprintf(ti_ssid, sizeof ti_ssid, "%s", ti_buf);
+                memset(ti_buf, 0, sizeof ti_buf);
+                ti_purpose = TI_HPW; ti_show = 0;   // next: its password (empty = open network)
+                return;
+            }
+            char pw[64];
+            snprintf(pw, sizeof pw, "%s", ti_buf);
+            memset(ti_buf, 0, sizeof ti_buf);
+            wifi_connect(ti_ssid, pw[0] ? pw : NULL, p == TI_HPW);
+            memset(pw, 0, sizeof pw);
+            return;
+        }
+        const char *c = key_char(code);
+        if (c && n + 1 < sizeof ti_buf && (c[0] != ' ' || ti_purpose == TI_HSSID || n)) {
+            char ch = c[0];
+            if (g_shift && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+            ti_buf[n] = ch; ti_buf[n + 1] = 0;
+        }
+        return;
+    }
+    if (st_confirm) {
+        if (code == KEY_ESC) st_confirm = 0;
+        else if (code == KEY_Z || code == KEY_LEFT) st_confirm_sel = 0;
+        else if (code == KEY_C || code == KEY_RIGHT) st_confirm_sel = 1;
+        else if ((code == KEY_ENTER || code == KEY_KPENTER || code == KEY_OK) && !repeat && now_ms() - st_confirm_opened > 400) {
+            int id = st_confirm;
+            st_confirm = 0;
+            if (st_confirm_sel) st_run(id);
+        }
+        return;
+    }
+    srow_t *r = &st_rows[st_sel];
+    switch (code) {
+    case KEY_ESC: if (!st_back()) { mode = M_GRID; build_view(); } return;
+    case KEY_F: case KEY_UP:
+        for (int i = st_sel - 1; i >= 0; i--) if (st_rows[i].type != SR_HEAD) { st_sel = i; break; }
+        break;
+    case KEY_X: case KEY_DOWN:
+        for (int i = st_sel + 1; i < st_n; i++) if (st_rows[i].type != SR_HEAD) { st_sel = i; break; }
+        break;
+    case KEY_PAGEUP: for (int k = 0; k < 6; k++) key_settings(KEY_UP, 0); return;
+    case KEY_PAGEDOWN: for (int k = 0; k < 6; k++) key_settings(KEY_DOWN, 0); return;
+    case KEY_Z: case KEY_LEFT: if (r->type == SR_VALUE) st_change(r, -1); break;
+    case KEY_C: case KEY_RIGHT: if (r->type == SR_VALUE) st_change(r, 1); break;
+    case KEY_BACKSPACE:
+        if (r->id == I_FAVSLOT && !repeat) { g_cfg.fav[r->arg][0] = 0; cfg_save(); build_view(); build_settings(); }
+        break;
+    case KEY_ENTER: case KEY_KPENTER: case KEY_OK:
+        if (repeat) break;
+        if (r->type == SR_PAGE) st_go(r->arg);
+        else if (r->id == I_WIFI_NET) {
+            wifi_t *w = &nw_list[r->arg];
+            if (w->inuse) show_toast("Already connected");
+            else if (w->saved || !strcmp(w->sec, "open")) wifi_connect(w->ssid, NULL, 0);
+            else { ti_purpose = TI_PW; snprintf(ti_ssid, sizeof ti_ssid, "%s", w->ssid); ti_buf[0] = 0; ti_show = 0; }
+        } else if (r->id == I_RESCAN) { st_busy("Scanning Wi-Fi …"); nm_scan(1); build_settings(); }
+        else if (r->id == I_HIDDEN_JOIN) { ti_purpose = TI_HSSID; ti_buf[0] = 0; ti_show = 1; }
+        else if (r->id == I_ETH && r->arg != 1) {
+            char out[512];
+            const char *a[] = {"--wait", "10", "dev", "connect", "eth0", NULL};
+            st_busy("Connecting …");
+            show_toast(nm_run(a, out, sizeof out, 15000) ? "Ethernet: no cable or error" : "Ethernet connected");
+            build_settings();
+        }
+        else if (r->type == SR_ACTION) {
+            if (confirm_text(r->id)[0]) { st_confirm = r->id; st_confirm_arg = r->arg; st_confirm_sel = 0; st_confirm_opened = now_ms(); }
+            else st_run(r->id);
+        } else if (r->id == I_FAVSLOT) open_search(r->arg);   // pick an app for this slot
+        else if (r->id == I_WALL || r->id == I_LOCKPIC) st_preview = r->id;
+        else if (r->type == SR_VALUE) st_change(r, 1);
+        break;
+    }
+    // keep the selection in view (7 rows)
+    if (st_sel < st_top) st_top = st_sel;
+    if (st_sel >= st_top + 7) st_top = st_sel - 6;
+    if (st_top > 0 && st_rows[st_top - 1].type == SR_HEAD && st_sel - (st_top - 1) < 7) st_top--;
+}
+
+static void draw_settings(void)
+{
+    if (st_preview == I_LOCKPIC) { render_lock(); return; }
+    if (st_preview == I_WALL) {   // the background alone, as the grid sits on it
+        if (g_has_wall) wall_blit(); else gfx_clear(C_BG);
+        draw_header();
+        gfx_rrect(80, 70, 160, 28, 8, C_HEAD);
+        gfx_text_center(F_TEXT, 160, 89, "Background preview", C_TEXT);
+        return;
+    }
+    if (g_has_wall) gfx_rect_a(0, HEAD_H, SCR_W, SCR_H - HEAD_H - HINT_H, C_BG, 200);
+    char title[96];
+    if (st_page == P_MAIN) snprintf(title, sizeof title, "Settings");
+    else if (st_page == P_FAVS) snprintf(title, sizeof title, "Settings › Favourites  (⌫ clears)");
+    else snprintf(title, sizeof title, "Settings › %s", PAGE_TITLE[st_page]);
+    gfx_text_fit(F_BOLD, 8, 33, title, 300, C_ACCENT);
+    for (int i = st_top, row = 0; i < st_n && row < 7; i++, row++) {
+        srow_t *r = &st_rows[i];
+        int y = 38 + row * 16;
+        if (r->type == SR_HEAD) {
+            gfx_text(F_SMALL, 8, y + 12, r->label, C_MUTED);
+            gfx_rect(8 + gfx_text_w(F_SMALL, r->label) + 6, y + 8, SCR_W - 16 - gfx_text_w(F_SMALL, r->label) - 6, 1, C_LINE);
+            continue;
+        }
+        int sel = i == st_sel;
+        if (sel) {
+            gfx_rrect(4, y, SCR_W - 8, 15, 5, C_SEL_BG);
+            gfx_rrect_stroke(4, y, SCR_W - 8, 15, 5, 1.5f, C_ACCENT);
+        }
+        char val[110];
+        uint32_t vc = r->type == SR_INFO ? C_TEXT : C_MUTED;
+        if (r->type == SR_PAGE) snprintf(val, sizeof val, "%s ›", r->value);
+        else if (r->type == SR_VALUE && sel) { snprintf(val, sizeof val, "‹ %s ›", r->value); vc = C_ACCENT; }
+        else snprintf(val, sizeof val, "%s", r->value);
+        int vw = gfx_text_w(F_SMALL, val);
+        if (vw > 170) vw = 170;
+        gfx_text_fit(F_TEXT, 12, y + 12, r->label, SCR_W - 34 - vw, C_TEXT);
+        gfx_text_fit(F_SMALL, SCR_W - 12 - vw, y + 11, val, 170, vc);
+    }
+    if (st_top > 0) gfx_text(F_SMALL, SCR_W - 14, 33, "↑", C_MUTED);
+    if (st_top + 7 < st_n) gfx_text(F_SMALL, SCR_W - 24, 33, "↓", C_MUTED);
+    if (ti_purpose) {
+        gfx_dim(0, HEAD_H, SCR_W, SCR_H - HEAD_H - HINT_H, 90);
+        gfx_rrect(14, 44, 292, 82, 8, C_HEAD);
+        gfx_rrect_stroke(14, 44, 292, 82, 8, 1.5f, C_ACCENT);
+        char t[120];
+        if (ti_purpose == TI_HSSID) snprintf(t, sizeof t, "Name of the hidden network");
+        else snprintf(t, sizeof t, "Password for %s", ti_ssid);
+        gfx_text_fit(F_BOLD, 24, 64, t, 272, C_TEXT);
+        gfx_rrect(24, 74, 272, 22, 6, C_TILE);
+        gfx_rrect_stroke(24, 74, 272, 22, 6, 1, C_ACCENT);
+        char shown[200] = "";
+        size_t n = strlen(ti_buf);
+        if (ti_show) snprintf(shown, sizeof shown, "%s", ti_buf);
+        else for (size_t i = 0; i < n && i < 40; i++) strcat(shown, "•");
+        int w = gfx_text(F_INPUT, 30, 90, shown, C_TEXT);
+        gfx_rect(31 + w, 78, 1, 14, C_ACCENT);
+        gfx_text_fit(F_SMALL, 24, 114, ti_purpose == TI_HPW ? "leave empty for an open network" : ti_show ? "visible" : "hidden · TAB shows it", 272, C_MUTED);
+    }
+    if (st_confirm) {
+        gfx_dim(0, HEAD_H, SCR_W, SCR_H - HEAD_H - HINT_H, 90);
+        gfx_rrect(20, 50, 280, 76, 8, C_HEAD);
+        gfx_rrect_stroke(20, 50, 280, 76, 8, 1.5f, C_ACCENT);
+        const char *ct = confirm_text(st_confirm), *nl = strchr(ct, '\n');
+        char l1[96];
+        snprintf(l1, sizeof l1, "%.*s", nl ? (int)(nl - ct) : (int)strlen(ct), ct);
+        gfx_text_fit(F_BOLD, 32, nl ? 66 : 72, l1, 256, C_TEXT);
+        if (nl) gfx_text_fit(F_SMALL, 32, 82, nl + 1, 256, C_MUTED);
+        const char *lab[2] = {"Cancel", "Yes"};
+        for (int i = 0; i < 2; i++) {
+            int bx = 32 + i * 132, bw = 124, sel = st_confirm_sel == i;
+            gfx_rrect(bx, 94, bw, 22, 6, sel ? C_SEL_BG : C_PILL);
+            if (sel) gfx_rrect_stroke(bx, 94, bw, 22, 6, 2, C_ACCENT);
+            gfx_text_center(F_BOLD, bx + bw / 2, 109, lab[i], 0xFFFFFF);
+        }
+    }
+}
+
+static void settings_hints(void)
+{
+    if (st_preview) { draw_hints("key", "back", NULL, NULL, NULL, NULL, NULL); return; }
+    if (st_confirm) { draw_hints("Z/C", "select", "OK", "confirm", "ESC", "cancel", NULL); return; }
+    if (ti_purpose) {
+        const char *kt[] = {"OK", "next", "TAB", ti_show ? "hide" : "show", "⌫", "delete", "ESC", "cancel"};
+        draw_hints4(kt, 4, NULL);
+        return;
+    }
+    srow_t *r = &st_rows[st_sel];
+    if (r->id == I_FAVSLOT) {
+        const char *kt[] = {"F/X", "select", "Z/C", "move", "OK", "pick app", "ESC", "back"};
+        draw_hints4(kt, 4, NULL);
+    } else if (r->id == I_WALL || r->id == I_LOCKPIC) {
+        const char *kt[] = {"F/X", "select", "Z/C", "change", "OK", "preview", "ESC", "back"};
+        draw_hints4(kt, 4, NULL);
+    } else if (r->type == SR_VALUE) {
+        const char *kt[] = {"F/X", "select", "Z/C", "change", "ESC", "back"};
+        draw_hints4(kt, 3, NULL);
+    } else if (r->type == SR_PAGE) draw_hints("F/X", "select", "OK", "open", "ESC", "back", NULL);
+    else if (r->type == SR_ACTION) draw_hints("F/X", "select", "OK", "run", "ESC", "back", NULL);
+    else draw_hints("F/X", "select", "ESC", "back", NULL, NULL, NULL);
+}
+
+// Settings found by the search: label → page and row
+static const struct { const char *label; int page, id; } ST_SEARCH[] = {
+    {"Brightness", P_DISPLAY, I_BRIGHT}, {"Dim", P_DISPLAY, I_DARK}, {"Lock", P_DISPLAY, I_LOCKMODE},
+    {"Lock screen off after", P_DISPLAY, I_OFFT}, {"Display off", P_DISPLAY, I_BLOFF}, {"Lock now", P_DISPLAY, I_LOCKNOW}, {"Volume", P_SOUND, I_VOL},
+    {"Sound", P_SOUND, I_MUTE}, {"Lock sound", P_SOUND, I_SOUNDS}, {"Background", P_LOOK, I_WALL},
+    {"Lock screen", P_LOOK, I_LOCKPIC}, {"Accent colour", P_LOOK, I_ACCENT}, {"Sort order", P_LOOK, I_SORT},
+    {"Fill empty ★ slots", P_LOOK, I_FILL}, {"Arrange favourites", P_FAVS, I_FAVSLOT},
+    {"Visibility", P_HIDDEN, I_HIDE}, {"Categories", P_CATS, I_CAT}, {"Clear learned search", P_APPS, I_RESET_PICKS},
+    {"Clear usage counters", P_APPS, I_RESET_COUNTS}, {"Info", P_INFO, I_NONE}, {"Battery", P_INFO, I_NONE},
+    {"Storage", P_INFO, I_NONE}, {"IP address", P_INFO, I_NONE}, {"Key help", P_MAIN, I_HELP},
+    {"Old launcher", P_MAIN, I_OLD}, {"Wi-Fi", P_NET, I_WIFI_ON}, {"Network", P_NET, I_NONE},
+    {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH}};
+#define NST_SEARCH ((int)(sizeof ST_SEARCH / sizeof *ST_SEARCH))
+
+static void open_setting_hit(int k)
+{
+    open_settings(P_MAIN);
+    int page = ST_SEARCH[k].page;
+    if (page != P_MAIN) {
+        int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED ? P_NET : P_MAIN;
+        if (parent != P_MAIN) { st_go(parent); }
+        st_go(page);
+    }
+    for (int i = 0; i < st_n; i++) if (st_rows[i].id == ST_SEARCH[k].id && st_rows[i].type != SR_HEAD) { st_sel = i; break; }
+    if (st_sel >= 7) st_top = st_sel - 6;
+}
+
+static void draw_setting_hit(int k, int y)
+{
+    int sa = app_find("launcher-settings");
+    if (sa >= 0) draw_app_icon(&g_apps[sa], sa, 10, y + 4, 25);
+    draw_name_line(42, y + 14, ST_SEARCH[k].label, 264, C_TEXT, query);
+    char sub[96];
+    snprintf(sub, sizeof sub, "Setting · %s", PAGE_TITLE[ST_SEARCH[k].page]);
+    gfx_text_fit(F_SMALL, 42, y + 28, sub, 266, C_MUTED);
+}
