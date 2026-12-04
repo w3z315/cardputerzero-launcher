@@ -28,6 +28,7 @@ shot p x x ok x x x x x x x x x x ok 29-bluetooth.png x x x 30-bluetooth-device.
 shot --battery 3 sleep:2 33-battery-empty.png
 shot p x x x x x x ok x x x x x x x x x x 34-system-battery.png
 shot p x x x x x x x x x ok 35-licences.png
+shot q 36-system-tab.png
 shot help 16-help-1.png c 17-help-2.png c 18-help-3.png
 shot tab:3.5 19-lock.png
 shot p x x x x x x ok 20-settings-system.png ok 24-updates.png x ok sleep:1 25-updates-checked.png esc x x x x x x x x ok 21-confirm-power-off.png

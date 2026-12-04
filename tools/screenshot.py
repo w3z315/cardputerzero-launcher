@@ -93,6 +93,8 @@ def make_demo_root(root):
             f.write("[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec=/bin/true\n" % (name, comment))
             if cats:
                 f.write("Categories=%s;\n" % cats)
+            if app_id == "system-monitor":   # a terminal app, shown dimmed with ">_"
+                f.write("Terminal=true\n")
         t = 1700000000 + i * 3600   # fixed install order, so "recent" sorting is reproducible
         os.utime(path, (t, t))
 

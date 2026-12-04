@@ -8,6 +8,7 @@
 #include <arpa/inet.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
+#include <pwd.h>
 #include <math.h>
 #include "net.inc"
 static void render(long long now);
@@ -465,6 +466,8 @@ static void build_settings(void)
         if (!any) st_add(SR_INFO, I_NONE, 0, "IP address", "not connected");
         gethostname(v, sizeof v);
         st_add(SR_INFO, I_NONE, 0, "Name", v);
+        struct passwd *pwe = getpwuid(getuid());
+        st_add(SR_INFO, I_NONE, 0, "User", pwe ? pwe->pw_name : "–");
         break;
     }
     }
