@@ -15,11 +15,11 @@ static void st_run(int id);
 static const char *key_char(int code);
 
 enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO, SR_TEXT };   // TEXT: a line of a paragraph
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_ADBINFO, P_BT, P_BTSCAN, P_N };
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_ADBINFO, P_BT, P_BTSCAN, P_LICENSES, P_N };
 static const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
                                             "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
                                             "Saved networks", "System", "Updates", "Set the time", "ADB", "Bluetooth",
-                                            "New devices"};
+                                            "New devices", "Licences"};
 enum {
     I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
     I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
@@ -151,6 +151,20 @@ static void build_settings(void)
         st_add(SR_HEAD, I_NONE, 0, "More", NULL);
         st_add(SR_ACTION, I_HELP, 0, "Key help", "fn+H");
         st_add(SR_ACTION, I_OLD, 0, "Open old launcher", "ESC 1.5 s returns");
+        st_add(SR_PAGE, I_PAGE, P_LICENSES, "Licences", "");
+        break;
+    case P_LICENSES:
+        snprintf(v, sizeof v, "CardputerZero Launcher %s", VERSION);
+        st_add(SR_HEAD, I_NONE, 0, v, NULL);
+        st_para("MIT licence, © 2026 w3z315 and contributors.");
+        st_add(SR_HEAD, I_NONE, 0, "DejaVu Sans font", NULL);
+        st_para("The glyphs are rendered from DejaVu Sans. Bitstream Vera licence (© 2003 Bitstream, Inc.); the DejaVu changes are in the public domain; Arev glyphs © 2006 Tavmjong Bah.");
+        st_add(SR_HEAD, I_NONE, 0, "stb_image", NULL);
+        st_para("PNG loading: stb_image by Sean Barrett and contributors, public domain or MIT.");
+        st_add(SR_HEAD, I_NONE, 0, "libsystemd", NULL);
+        st_para("Loaded at run time for Bluetooth, not included: LGPL-2.1 or later.");
+        st_add(SR_HEAD, I_NONE, 0, "Full texts", NULL);
+        st_para("/usr/share/doc/cardputerzero-launcher/. Icons and pictures of other apps belong to their owners.");
         break;
     case P_DISPLAY: {
         int bl = user_brightness();
@@ -1093,7 +1107,7 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"Fill empty ★ slots", P_LOOK, I_FILL}, {"Arrange favourites", P_FAVS, I_FAVSLOT},
     {"Visibility", P_HIDDEN, I_HIDE}, {"Categories", P_CATS, I_CAT}, {"Clear learned search", P_APPS, I_RESET_PICKS},
     {"Clear usage counters", P_APPS, I_RESET_COUNTS}, {"Info", P_INFO, I_NONE}, {"Battery", P_INFO, I_NONE},
-    {"Storage", P_INFO, I_NONE}, {"IP address", P_INFO, I_NONE}, {"Key help", P_MAIN, I_HELP},
+    {"Storage", P_INFO, I_NONE}, {"IP address", P_INFO, I_NONE}, {"Key help", P_MAIN, I_HELP}, {"Licences", P_LICENSES, I_NONE},
     {"Old launcher", P_MAIN, I_OLD}, {"Wi-Fi", P_NET, I_WIFI_ON}, {"Network", P_NET, I_NONE},
     {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH},
     {"System", P_SYSTEM, I_NONE}, {"Updates", P_UPDATES, I_UPD_CHECK}, {"Date and time", P_SYSTEM, I_NTP}, {"Network time (NTP)", P_SYSTEM, I_NTP},
