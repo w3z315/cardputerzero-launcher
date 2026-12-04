@@ -11,6 +11,8 @@ mkdir -p "$out" /tmp/zb
 root=/tmp/zb/pkgroot
 rm -rf "$root"
 install -Dm755 /tmp/zb/cardputerzero-launcher "$root/usr/share/APPLaunch/bin/cardputerzero-launcher"
+install -Dm644 LICENSE "$root/usr/share/doc/cardputerzero-launcher/LICENSE"
+install -Dm644 THIRD_PARTY.md "$root/usr/share/doc/cardputerzero-launcher/THIRD_PARTY.md"
 install -Dm644 packaging/cardputerzero-launcher.desktop "$root/usr/share/APPLaunch/applications/cardputerzero-launcher.desktop"
 install -Dm644 packaging/cardputerzero-launcher.png "$root/usr/share/APPLaunch/share/images/cardputerzero-launcher.png"
 # user service for running the launcher instead of APPLaunch; not enabled here (tools/launcher-switch.sh)

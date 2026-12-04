@@ -3,6 +3,7 @@
 - `vendor/stb_image.h`: stb_image by Sean Barrett and contributors, public domain (or MIT, see the end of the file).
 - `src/font_data.h`: glyph bitmaps rendered from the DejaVu fonts. Their licence follows.
 - `screenshots/`: icons of the stock apps belong to their owners.
+- `libsystemd.so.0` (LGPL-2.1-or-later) is loaded at run time for Bluetooth; it is not included.
 
 ```
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
