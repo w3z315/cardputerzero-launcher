@@ -302,7 +302,7 @@ static void read_battery(void)
         struct dirent *e;
         while (d && (e = readdir(d))) {
             if (e->d_name[0] == '.') continue;
-            char p[400], buf[32];
+            char p[600], buf[32];
             snprintf(p, sizeof p, "%s/%s/type", dir, e->d_name);
             read_line_s(p, buf, sizeof buf);
             if (strncmp(buf, "Battery", 7)) continue;
