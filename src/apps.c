@@ -14,7 +14,7 @@
 const char *const CAT_NAMES[CAT_N] = {"Radio", "Tools", "Games", "System"};
 app_t *g_apps;
 int g_napps;
-cfg_t g_cfg = {.dark_time = -1, .dim_time = -1, .brightness = -1, .fill_favorites = 1, .off_time = -1, .sounds = -1};
+cfg_t g_cfg = {.bt_named_only = -1, .dark_time = -1, .dim_time = -1, .brightness = -1, .fill_favorites = 1, .off_time = -1, .sounds = -1};
 const char *g_root = "/usr/share/APPLaunch";
 
 // Built-in mapping by .desktop file name, used when Categories= says nothing we know.
@@ -540,6 +540,11 @@ static void on_top(js_t *j, const char *key, void *ctx)
     else if (!strcmp(key, "dim_time")) js_int(j, &g_cfg.dim_time);
     else if (!strcmp(key, "backlight_off")) { if (*j->p == '"') js_str(j, g_cfg.backlight_off, sizeof g_cfg.backlight_off); }
     else if (!strcmp(key, "off_time")) js_int(j, &g_cfg.off_time);
+    else if (!strcmp(key, "bt_named_only")) {
+        if (!strncmp(j->p, "true", 4)) { g_cfg.bt_named_only = 1; j->p += 4; }
+        else if (!strncmp(j->p, "false", 5)) { g_cfg.bt_named_only = 0; j->p += 5; }
+        else js_skip(j);
+    }
     else if (!strcmp(key, "sounds")) {
         if (!strncmp(j->p, "true", 4)) { g_cfg.sounds = 1; j->p += 4; }
         else if (!strncmp(j->p, "false", 5)) { g_cfg.sounds = 0; j->p += 5; }
@@ -578,7 +583,7 @@ static void reset_cfg_state(void)
     s_nhidden = 0;
     s_npicks = 0;
     memset(&g_cfg, 0, sizeof g_cfg);
-    g_cfg.dark_time = g_cfg.brightness = g_cfg.dim_time = g_cfg.off_time = g_cfg.sounds = -1;
+    g_cfg.dark_time = g_cfg.brightness = g_cfg.dim_time = g_cfg.off_time = g_cfg.sounds = g_cfg.bt_named_only = -1;
     g_cfg.fill_favorites = 1;
 }
 
@@ -685,6 +690,7 @@ void cfg_save(void)
     if (g_cfg.dim_time >= 0) fprintf(f, ",\n  \"dim_time\": %d", g_cfg.dim_time);
     if (g_cfg.backlight_off[0]) { fprintf(f, ",\n  \"backlight_off\": "); put_str(f, g_cfg.backlight_off); }
     if (g_cfg.off_time >= 0) fprintf(f, ",\n  \"off_time\": %d", g_cfg.off_time);
+    if (g_cfg.bt_named_only >= 0) fprintf(f, ",\n  \"bt_named_only\": %s", g_cfg.bt_named_only ? "true" : "false");
     if (g_cfg.sounds >= 0) fprintf(f, ",\n  \"sounds\": %s", g_cfg.sounds ? "true" : "false");
     if (g_cfg.lockpic[0]) { fprintf(f, ",\n  \"lockpic\": "); put_str(f, g_cfg.lockpic); }
     if (g_cfg.brightness >= 0) fprintf(f, ",\n  \"brightness\": %d", g_cfg.brightness);

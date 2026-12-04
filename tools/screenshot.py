@@ -122,7 +122,7 @@ def write_png(path, frame, scale):
 
 
 class Sim:
-    proc = out = log = None
+    proc = out = log = bus = bluez = None
 
     def start(self, binary, root, home, battery, tmp, clock=None):
         self.fb = os.path.join(tmp, "fb.raw")
@@ -163,6 +163,25 @@ class Sim:
         with open(os.path.join(sysroot, "var", "lib", "applaunch-updater", "apps-status"), "w") as f:
             f.write("succeeded:updated=|failed=\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith("LAUNCHER_") and k != "XDG_CONFIG_HOME"}
+        # Bluetooth: a fake BlueZ on a private bus when python3-dbus/gi are there; otherwise the
+        # launcher finds no adapter. Never the PC's own BlueZ.
+        env.update(LAUNCHER_BT_BUS="session", DBUS_SESSION_BUS_ADDRESS="unix:path=" + os.path.join(tmp, "no-bus"))
+        try:
+            import dbus, gi   # noqa: F401  (only to see whether the fake can run)
+            if shutil.which("dbus-daemon"):
+                self.bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                                            stdout=subprocess.PIPE, text=True)
+                addr = self.bus.stdout.readline().strip()
+                benv = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=addr, FAKE_BLUEZ_LOG=os.path.join(tmp, "bluez.log"))
+                self.bluez = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_bluez.py")], env=benv)
+                logf, end = benv["FAKE_BLUEZ_LOG"], time.time() + 5
+                while time.time() < end:
+                    if os.path.exists(logf) and "ready" in open(logf).read():
+                        break
+                    time.sleep(0.05)
+                env["DBUS_SESSION_BUS_ADDRESS"] = addr
+        except ImportError:
+            pass
         env.update(HOME=home, LAUNCHER_FB=self.fb, LAUNCHER_KBD=self.kbd, LAUNCHER_ROOT=root,
                    LAUNCHER_BACKLIGHT=bl, LAUNCHER_SIM_BATTERY=str(battery),
                    LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY=os.path.join(fakebin, "dpkg-query"),
@@ -223,6 +242,10 @@ class Sim:
         time.sleep(0.12)
 
     def close(self):
+        for p in (self.bluez, self.bus):
+            if p and p.poll() is None:
+                p.terminate()
+                p.wait(3)
         if self.proc and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGTERM)
             try:
