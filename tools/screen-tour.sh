@@ -10,6 +10,7 @@ set -eu
 OUT="${1:?usage: $0 OUTDIR [BINARY]}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BIN="${2:-$HERE/../build/cardputerzero-launcher}"
+BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"   # absolute: the tour runs inside OUTDIR
 mkdir -p "$OUT"
 
 CLOCK=
