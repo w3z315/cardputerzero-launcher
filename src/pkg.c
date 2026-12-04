@@ -142,3 +142,26 @@ int pkg_remove(const char *pkg, const char *password, char *msg, size_t cap)
     snprintf(msg, cap, "%s", rc < 0 ? "timed out" : last ? last : "dpkg reported an error");
     return -1;
 }
+
+// Run cmd (absolute path and arguments) as root through sudo. password NULL: only try without asking
+// (cached credentials). Returns the command's exit code, SUDO_NEED_PW, SUDO_BAD_PW or -1 (timeout or
+// sudo itself failed). out gets the combined output. The password reaches sudo on stdin only.
+int sudo_cmd(const char *const cmd[], const char *password, char *out, size_t cap, int timeout_ms)
+{
+    char *argv[24];
+    int n = 0;
+    argv[n++] = (char *)sudo_bin();
+    if (password) { argv[n++] = "-S"; argv[n++] = "-p"; argv[n++] = ""; }
+    else argv[n++] = "-n";
+    argv[n++] = "--";
+    for (int i = 0; cmd[i] && n < 23; i++) argv[n++] = (char *)cmd[i];
+    argv[n] = NULL;
+    char in[160] = "";
+    if (password) snprintf(in, sizeof in, "%s\n", password);
+    int rc = run_cmd(argv, password ? in : NULL, out, cap, timeout_ms);
+    memset(in, 0, sizeof in);
+    if (rc != 0 && !password && (strstr(out, "password is required") || strstr(out, "a terminal is required"))) return SUDO_NEED_PW;
+    if (rc != 0 && password && (strstr(out, "incorrect password") || strstr(out, "Sorry, try again") ||
+                                strstr(out, "no password was provided"))) return SUDO_BAD_PW;
+    return rc;
+}

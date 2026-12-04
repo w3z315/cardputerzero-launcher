@@ -30,6 +30,7 @@ To build the arm64 package you need Docker or Podman (`./build.sh 0.5.1`), or a 
 | `src/main.c` | Main loop, all screens (grid, search, app menu, help, lock), key handling, the layout and hint checks |
 | `src/settings.inc` | The settings screens (included into `main.c`) |
 | `src/net.inc` | Wi-Fi and Ethernet through `nmcli` (included into `main.c`) |
+| `src/system.inc` | Settings → System: date and time, 5 V outputs, restart, power off (included into `settings.inc`) |
 | `src/apps.c` | `.desktop` parsing, categories, sorting, search, the config file |
 | `src/gfx.c` | Drawing: rectangles, rounded corners, text, icons |
 | `src/wall.c` | Background and lock pictures, accent colour |

@@ -14,14 +14,15 @@ static void st_run(int id);
 static const char *key_char(int code);
 
 enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO };
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_N };
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_TIME, P_N };
 static const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
                                             "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
-                                            "Saved networks"};
+                                            "Saved networks", "System", "Set the time"};
 enum {
     I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
     I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
-    I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH
+    I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH,
+    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY
 };
 typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
 static srow_t st_rows[80];
@@ -29,7 +30,7 @@ static int st_n, st_page, st_sel, st_top, st_stack[8], st_stack_sel[8], st_depth
 static int st_confirm = 0, st_confirm_sel, st_preview, st_confirm_arg;   // confirm: row id waiting for "Ja"
 static char st_confirm_buf[160];
 // text entry (Wi-Fi password, hidden SSID): masked by default, TAB shows it
-enum { TI_NONE, TI_PW, TI_HSSID, TI_HPW };
+enum { TI_NONE, TI_PW, TI_HSSID, TI_HPW, TI_SUDO };
 static int ti_purpose, ti_show;
 static char ti_buf[64], ti_ssid[64];
 static netinfo_t nw_info;
@@ -107,6 +108,10 @@ static void fmt_secs(int s, char *out, size_t cap)
     else snprintf(out, cap, "%d min", s / 60);
 }
 
+static void build_settings(void);
+static void st_busy(const char *what);
+#include "system.inc"
+
 static void build_settings(void)
 {
     char v[96], b[64];
@@ -119,6 +124,7 @@ static void build_settings(void)
         st_add(SR_PAGE, I_PAGE, P_LOOK, "Look", "Pictures, colour");
         st_add(SR_PAGE, I_PAGE, P_APPS, "Apps", "Favourites, categories");
         st_add(SR_PAGE, I_PAGE, P_INFO, "Info", "Battery, storage");
+        st_add(SR_PAGE, I_PAGE, P_SYSTEM, "System", "Time, 5 V, restart");
         st_add(SR_HEAD, I_NONE, 0, "More", NULL);
         st_add(SR_ACTION, I_HELP, 0, "Key help", "fn+H");
         st_add(SR_ACTION, I_OLD, 0, "Open old launcher", "ESC 1.5 s returns");
@@ -215,6 +221,30 @@ static void build_settings(void)
     case P_CATS:
         for (int i = 0; i < g_napps; i++) st_add(SR_VALUE, I_CAT, i, g_apps[i].name, CAT_NAMES[g_apps[i].cat]);
         break;
+    case P_SYSTEM:
+        if (!sy.ok) sys_refresh();
+        st_add(SR_HEAD, I_NONE, 0, "Date & time", NULL);
+        fmt_now(v, sizeof v);
+        st_add(SR_INFO, I_NONE, 0, "Now", v);
+        st_add(SR_INFO, I_NONE, 0, "Time zone", sy.tz[0] ? sy.tz : "–");
+        st_add(SR_VALUE, I_NTP, 0, "Network time (NTP)", sy.ntp < 0 ? "–" : !sy.ntp ? "off" : sy.ntp_sync == 1 ? "on · synced" : "on");
+        if (sy.ntp == 0) st_add(SR_PAGE, I_PAGE, P_TIME, "Set the time", "");
+        else st_add(SR_INFO, I_NONE, 0, "Set the time", "network time off first");
+        st_add(SR_HEAD, I_NONE, 0, "Ports", NULL);
+        st_add(SR_VALUE, I_EXT5V, 0, "5 V on the EXT port", sy.ext5v < 0 ? "–" : sy.ext5v ? "on" : "off");
+        st_add(SR_VALUE, I_GROVE5V, 0, "5 V on the Grove port", sy.grove5v < 0 ? "–" : sy.grove5v ? "on" : "off");
+        st_add(SR_HEAD, I_NONE, 0, "Device", NULL);
+        st_add(SR_ACTION, I_REBOOT, 0, "Restart …", "");
+        st_add(SR_ACTION, I_POWEROFF, 0, "Power off …", "");
+        break;
+    case P_TIME: {
+        static const char *const L[5] = {"Year", "Month", "Day", "Hour", "Minute"};
+        int val[5] = {st_tm.tm_year + 1900, st_tm.tm_mon + 1, st_tm.tm_mday, st_tm.tm_hour, st_tm.tm_min};
+        for (int i = 0; i < 5; i++) { snprintf(v, sizeof v, i ? "%02d" : "%d", val[i]); st_add(SR_VALUE, I_TSET, i, L[i], v); }
+        strftime(v, sizeof v, "%Y-%m-%d %H:%M", &st_tm);
+        st_add(SR_ACTION, I_TAPPLY, 0, "Apply …", v);
+        break;
+    }
     case P_INFO: {
         struct utsname u;
         uname(&u);
@@ -298,6 +328,19 @@ static void build_settings(void)
     if (st_rows[st_sel].type == SR_HEAD) st_sel++;
 }
 
+// Called every loop turn: keeps the clock on the System page current.
+static int settings_tick(void)
+{
+    if (mode != M_SETTINGS || ti_purpose || st_confirm || st_page != P_SYSTEM) return 0;
+    static int last_min = -1;
+    time_t t = time(NULL);
+    int m = localtime(&t)->tm_min;
+    if (m == last_min) return 0;
+    last_min = m;
+    build_settings();
+    return 1;
+}
+
 static void open_settings(int page)
 {
     mode = M_SETTINGS;
@@ -310,6 +353,8 @@ static void st_go(int page)
 {
     if (page == P_WIFI) { st_busy("Scanning Wi-Fi …"); nm_scan(1); }
     if (page == P_NET) nw_info_ok = 0;
+    if (page == P_SYSTEM) sys_refresh();
+    if (page == P_TIME) { time_t t = time(NULL); localtime_r(&t, &st_tm); st_tm.tm_sec = 0; }
     if (st_depth < 8) { st_stack[st_depth] = st_page; st_stack_sel[st_depth] = st_sel; st_depth++; }
     st_page = page; st_sel = 0; st_top = 0;
     build_settings();
@@ -387,6 +432,33 @@ static void st_change(srow_t *r, int dir)
         if (nw_info.wifi_on) { st_confirm = I_WIFI_ON; st_confirm_sel = 0; st_confirm_opened = now_ms(); return; }
         st_run(I_WIFI_ON);
         return;
+    case I_NTP: case I_EXT5V: case I_GROVE5V:   // ask first, both ways
+        if ((r->id == I_EXT5V && sy.ext5v < 0) || (r->id == I_GROVE5V && sy.grove5v < 0) || (r->id == I_NTP && sy.ntp < 0)) {
+            show_toast("Not available"); return;
+        }
+        st_confirm = r->id; st_confirm_sel = 0; st_confirm_opened = now_ms();
+        return;
+    case I_TSET: {
+        struct tm t = st_tm;
+        switch (r->arg) {
+        case 0: t.tm_year += dir; if (t.tm_year < 124) t.tm_year = 124; if (t.tm_year > 199) t.tm_year = 199; break;
+        case 1: t.tm_mon = (t.tm_mon + 12 + dir) % 12; break;
+        case 2: t.tm_mday += dir; break;
+        case 3: t.tm_hour = (t.tm_hour + 24 + dir) % 24; break;
+        case 4: t.tm_min = (t.tm_min + 60 + dir) % 60; break;
+        }
+        if (r->arg == 2) {   // days wrap within the month
+            static const int ml[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            int y = t.tm_year + 1900, n = ml[t.tm_mon] - (t.tm_mon == 1 && !(y % 4 == 0 && (y % 100 || y % 400 == 0)));
+            if (t.tm_mday < 1) t.tm_mday = n;
+            if (t.tm_mday > n) t.tm_mday = 1;
+        }
+        t.tm_isdst = -1;
+        time_t tt = mktime(&t);   // normalises 31 February and the like
+        localtime_r(&tt, &st_tm);
+        build_settings();
+        return;
+    }
     case I_BLOFF: snprintf(g_cfg.backlight_off, sizeof g_cfg.backlight_off, "%s", strcmp(g_cfg.backlight_off, "min") ? "min" : "pwm0"); break;
     case I_WALL: case I_LOCKPIC: {
         // options: auto (APPLaunch's lock screen picture), the pictures in ~/Pictures/Sperrbilder, none
@@ -483,6 +555,20 @@ static void st_run(int id)   // actions after confirmation (or without one)
         build_settings(); break;
     }
     case I_LOCKNOW: lock_now(0); break;
+    case I_EXT5V: case I_GROVE5V: {
+        int on = id == I_EXT5V ? sy.ext5v : sy.grove5v;
+        if (led_set(id == I_EXT5V ? "ext_5v_out" : "grove_5v_out", !on)) show_toast("Not allowed (gpio group?)");
+        else show_toast(id == I_EXT5V ? (on ? "EXT 5 V off" : "EXT 5 V on") : (on ? "Grove 5 V off" : "Grove 5 V on"));
+        sys_refresh(); build_settings(); break;
+    }
+    case I_NTP: su_start(sy.ntp ? SU_NTP_OFF : SU_NTP_ON); break;
+    case I_TAPPLY: su_start(SU_SETTIME); break;
+    case I_REBOOT: case I_POWEROFF: {   // logind allows this to the active local session
+        const char *a[] = {id == I_REBOOT ? "reboot" : "poweroff", NULL};
+        st_busy(id == I_REBOOT ? "Restarting …" : "Powering off …");
+        if (sys_run("systemctl", a, out, sizeof out, 20000)) show_toast(id == I_REBOOT ? "Restart not allowed" : "Power off not allowed");
+        break;
+    }
     case I_HELP: help_return = M_SETTINGS; help_page = 0; mode = M_HELP; break;
     case I_OLD: { int a = app_find("applaunch-settings"); if (a >= 0) launch(a); else show_toast("Old launcher not found"); break; }
     case I_RESET_PICKS: picks_clear(); cfg_save(); show_toast("Learned search cleared"); break;
@@ -501,6 +587,12 @@ static const char *confirm_text(int id)
     case I_ETH: return "Disconnect Ethernet?";
     case I_RESET_PICKS: return "Clear learned search?";
     case I_RESET_COUNTS: return "Clear usage counters?\n“Recently used” restarts too.";
+    case I_NTP: return sy.ntp ? "Turn network time off?\nThen set it by hand · sudo password" : "Turn network time on?\nNeeds the sudo password.";
+    case I_EXT5V: return sy.ext5v ? "Turn off 5 V on the EXT port?\nA connected cap loses power." : "Turn on 5 V on the EXT port?\nOnly with a matching cap or device.";
+    case I_GROVE5V: return sy.grove5v ? "Turn off 5 V on the Grove port?\nA Grove device loses power." : "Turn on 5 V on the Grove port?\nOnly with a matching Grove device.";
+    case I_REBOOT: return "Restart?\nRunning apps are closed.";
+    case I_POWEROFF: return "Power off?\nRunning apps are closed.";
+    case I_TAPPLY: strftime(st_confirm_buf, sizeof st_confirm_buf, "Set the time to %Y-%m-%d %H:%M?\nNeeds the sudo password.", &st_tm); return st_confirm_buf;
     }
     return "";
 }
@@ -510,7 +602,7 @@ static void key_settings(int code, int repeat)
     if (st_preview) { st_preview = 0; return; }   // any key closes the picture preview
     if (ti_purpose) {   // text entry
         size_t n = strlen(ti_buf);
-        if (code == KEY_ESC) { memset(ti_buf, 0, sizeof ti_buf); ti_purpose = TI_NONE; return; }
+        if (code == KEY_ESC) { memset(ti_buf, 0, sizeof ti_buf); ti_purpose = TI_NONE; su_pending = SU_NONE; return; }
         if (code == KEY_TAB) { ti_show = !ti_show; return; }
         if (code == KEY_BACKSPACE) { if (n) ti_buf[n - 1] = 0; return; }
         if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_OK) {
@@ -527,6 +619,11 @@ static void key_settings(int code, int repeat)
             char pw[64];
             snprintf(pw, sizeof pw, "%s", ti_buf);
             memset(ti_buf, 0, sizeof ti_buf);
+            if (p == TI_SUDO) {
+                if (pw[0]) su_exec(pw); else ti_purpose = TI_SUDO;
+                memset(pw, 0, sizeof pw);
+                return;
+            }
             wifi_connect(ti_ssid, pw[0] ? pw : NULL, p == TI_HPW);
             memset(pw, 0, sizeof pw);
             return;
@@ -644,6 +741,7 @@ static void draw_settings(void)
         gfx_rrect_stroke(14, 44, 292, 82, 8, 1.5f, C_ACCENT);
         char t[120];
         if (ti_purpose == TI_HSSID) snprintf(t, sizeof t, "Name of the hidden network");
+        else if (ti_purpose == TI_SUDO) snprintf(t, sizeof t, "sudo password · %s", ti_ssid);
         else snprintf(t, sizeof t, "Password for %s", ti_ssid);
         gfx_text_fit(F_BOLD, 24, 64, t, 272, C_TEXT);
         gfx_rrect(24, 74, 272, 22, 6, C_TILE);
@@ -654,7 +752,7 @@ static void draw_settings(void)
         else for (size_t i = 0; i < n && i < 40; i++) strcat(shown, "•");
         int w = gfx_text(F_INPUT, 30, 90, shown, C_TEXT);
         gfx_rect(31 + w, 78, 1, 14, C_ACCENT);
-        gfx_text_fit(F_SMALL, 24, 114, ti_purpose == TI_HPW ? "leave empty for an open network" : ti_show ? "visible" : "hidden · TAB shows it", 272, C_MUTED);
+        gfx_text_fit(F_SMALL, 24, 114, ti_purpose == TI_HPW ? "leave empty for an open network" : ti_purpose == TI_SUDO ? "not stored · TAB shows it" : ti_show ? "visible" : "hidden · TAB shows it", 272, C_MUTED);
     }
     if (st_confirm) {
         gfx_dim(0, HEAD_H, SCR_W, SCR_H - HEAD_H - HINT_H, 90);
@@ -710,7 +808,10 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"Clear usage counters", P_APPS, I_RESET_COUNTS}, {"Info", P_INFO, I_NONE}, {"Battery", P_INFO, I_NONE},
     {"Storage", P_INFO, I_NONE}, {"IP address", P_INFO, I_NONE}, {"Key help", P_MAIN, I_HELP},
     {"Old launcher", P_MAIN, I_OLD}, {"Wi-Fi", P_NET, I_WIFI_ON}, {"Network", P_NET, I_NONE},
-    {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH}};
+    {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH},
+    {"System", P_SYSTEM, I_NONE}, {"Date and time", P_SYSTEM, I_NTP}, {"Network time (NTP)", P_SYSTEM, I_NTP},
+    {"5 V on the EXT port", P_SYSTEM, I_EXT5V}, {"5 V on the Grove port", P_SYSTEM, I_GROVE5V},
+    {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
 #define NST_SEARCH ((int)(sizeof ST_SEARCH / sizeof *ST_SEARCH))
 
 static void open_setting_hit(int k)
@@ -718,7 +819,8 @@ static void open_setting_hit(int k)
     open_settings(P_MAIN);
     int page = ST_SEARCH[k].page;
     if (page != P_MAIN) {
-        int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED ? P_NET : P_MAIN;
+        int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED ? P_NET
+                   : page == P_TIME ? P_SYSTEM : P_MAIN;
         if (parent != P_MAIN) { st_go(parent); }
         st_go(page);
     }

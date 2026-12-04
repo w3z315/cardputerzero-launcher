@@ -2004,6 +2004,7 @@ int main(int argc, char **argv)
         static long long started, next_paint;
         if (!started) started = now;
         if (opt_standalone && now - started < 30000 && now >= next_paint) { next_paint = now + 500; dirty = 1; }
+        if (!screen_off && settings_tick()) dirty = 1;
         if (dirty && !screen_off) { render(now); dirty = 0; }
 
         int timeout = 1000 - (int)(now % 1000);
