@@ -4,6 +4,7 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+- Development: `make check` runs the font, layout and hint checks and scripted flows (sudo dialog, live lock-mode change, empty-battery countdown, broken config, Bluetooth pairing) against an AddressSanitizer/UBSan build; `make fuzz` fuzzes the config and `.desktop` parsers. CI runs both.
 - Fixes: the lock mode now takes effect without a restart; Settings → Apps → Visibility and Categories list every app (they stopped at 80 rows); uninstall no longer kills dpkg on a timeout; config writes check for errors and sync before replacing the file; configs with the German sort values keep their sort order.
 - Display changes (dimmed, locked, off, on, unlocked) are logged with the time, and a lock screen that stays lit too long is logged as `CHECK:`. The launcher writes its state to `$XDG_RUNTIME_DIR/cardputerzero-launcher.status` for scripts.
 - The "Old launcher" tile is hidden by default now that Settings cover APPLaunch's settings (Settings → Apps → Visibility brings it back; Settings → More → "Open old launcher" stays). Apps with `Terminal=true` are dimmed and marked `>_`, and starting one explains that it needs APPLaunch. Info shows the user name.

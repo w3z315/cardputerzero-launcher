@@ -27,16 +27,11 @@ jobs:
       - name: Build for the host
         run: make
 
-      - name: Check that every UI character is in the baked font
-        run: python3 tools/check_chars.py
+      - name: Checks (font, layout, hint bar, scripted flows under AddressSanitizer/UBSan)
+        run: make check
 
-      - name: Layout and hint bar checks
-        run: |
-          tmp=$(mktemp -d)
-          tools/screenshot.py --write-demo-root "$tmp/root"
-          mkdir "$tmp/home"
-          HOME="$tmp/home" LAUNCHER_ROOT="$tmp/root" build/cardputerzero-launcher --layout-check | tail -n 1
-          HOME="$tmp/home" LAUNCHER_ROOT="$tmp/root" build/cardputerzero-launcher --hint-check | tail -n 1
+      - name: Fuzz the config and .desktop parsers (short run, AddressSanitizer/UBSan)
+        run: make fuzz
 
       - name: Render the screen tour
         run: tools/screen-tour.sh screens/after
