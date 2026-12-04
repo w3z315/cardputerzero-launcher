@@ -1,11 +1,11 @@
-// Settings → System (included into settings.inc): date and time, the 5 V outputs, restart and power
-// off. What needs root goes through sudo with the password typed into a dialog (never stored);
+// Settings → System (included into settings.inc): updates of the preinstalled apps, date and time,
+// the 5 V outputs, restart and power off. What needs root goes through sudo with the password typed into a dialog (never stored);
 // the rest uses what polkit and the gpio group already allow the logged-in user.
 #include <ctype.h>
 #include <sys/stat.h>
 
-// Test hooks: LAUNCHER_FAKEBIN replaces /usr/bin for systemctl and timedatectl;
-// LAUNCHER_SYSROOT is put in front of /sys paths.
+// Test hooks: LAUNCHER_FAKEBIN replaces /usr/bin for systemctl, timedatectl and curl;
+// LAUNCHER_SYSROOT is put in front of /sys, /var and /usr/libexec paths.
 static const char *sys_bin(const char *name, char *buf, size_t cap)
 {
     const char *d = getenv("LAUNCHER_FAKEBIN");
@@ -26,6 +26,151 @@ static int sys_run(const char *bin, const char *const args[], char *out, size_t 
     for (int i = 0; args[i] && n < 15; i++) argv[n++] = (char *)args[i];
     argv[n] = NULL;
     return run_cmd(argv, NULL, out, cap, timeout_ms);
+}
+
+// ---- Debian version order (dpkg's verrevcmp), for "is the release newer than what is installed" ----
+static int ver_order(int c)
+{
+    if (isdigit(c)) return 0;
+    if (isalpha(c)) return c;
+    if (c == '~') return -1;
+    return c ? c + 256 : 0;
+}
+static int ver_part_cmp(const char *a, const char *b)
+{
+    while (*a || *b) {
+        int first_diff = 0;
+        while ((*a && !isdigit((unsigned char)*a)) || (*b && !isdigit((unsigned char)*b))) {
+            int ac = ver_order((unsigned char)*a), bc = ver_order((unsigned char)*b);
+            if (ac != bc) return ac - bc;
+            a++; b++;
+        }
+        while (*a == '0') a++;
+        while (*b == '0') b++;
+        while (isdigit((unsigned char)*a) && isdigit((unsigned char)*b)) {
+            if (!first_diff) first_diff = *a - *b;
+            a++; b++;
+        }
+        if (isdigit((unsigned char)*a)) return 1;
+        if (isdigit((unsigned char)*b)) return -1;
+        if (first_diff) return first_diff;
+    }
+    return 0;
+}
+static int ver_cmp(const char *a, const char *b)
+{
+    long ea = 0, eb = 0;
+    const char *ca = strchr(a, ':'), *cb = strchr(b, ':');
+    if (ca) { ea = atol(a); a = ca + 1; }
+    if (cb) { eb = atol(b); b = cb + 1; }
+    if (ea != eb) return ea < eb ? -1 : 1;
+    char ua[96], ub[96];
+    snprintf(ua, sizeof ua, "%s", a);
+    snprintf(ub, sizeof ub, "%s", b);
+    char *ra = strrchr(ua, '-'), *rb = strrchr(ub, '-');
+    if (ra) *ra++ = 0;
+    if (rb) *rb++ = 0;
+    int r = ver_part_cmp(ua, ub);
+    return r ? r : ver_part_cmp(ra ? ra : "", rb ? rb : "");
+}
+
+// ---- updates: the same allowlist and release check as /usr/libexec/applaunch-apps-updater ----
+typedef struct { char pkg[64], repo[48], prefix[64], have[48], avail[48]; int state; } upd_t;   // state: 0 ?, 1 current, 2 newer, -1 check failed
+static upd_t upd[24];
+static int upd_n, upd_loaded, upd_checked, upd_newer, upd_failed;
+static char upd_when[16], al_version[48];
+
+static void upd_load(void)   // the updater's APPS='pkg|repo|prefix …' list, installed packages only
+{
+    char p[300], line[256];
+    upd_n = 0; upd_loaded = 1; upd_checked = 0;
+    if (pkg_version("applaunch", al_version, sizeof al_version)) al_version[0] = 0;
+    FILE *f = fopen(sys_path("/usr/libexec/applaunch-apps-updater", p, sizeof p), "r");
+    if (!f) return;
+    int in = 0;
+    while (fgets(line, sizeof line, f) && upd_n < 24) {
+        char *s = line;
+        if (!in) { if (strncmp(s, "APPS='", 6)) continue; in = 1; s += 6; }
+        int last = strchr(s, '\'') != NULL;
+        s[strcspn(s, "'\n")] = 0;
+        upd_t *u = &upd[upd_n];
+        if (sscanf(s, "%63[^|]|%47[^|]|%63[^|]", u->pkg, u->repo, u->prefix) == 3 && pkg_name_ok(u->pkg) &&
+            !pkg_version(u->pkg, u->have, sizeof u->have)) {
+            u->state = 0; u->avail[0] = 0;
+            upd_n++;
+        }
+        if (last) break;
+    }
+    fclose(f);
+}
+
+static void upd_check(void)
+{
+    static char out[65536];
+    char url[200], msg[64];
+    upd_newer = upd_failed = 0;
+    for (int i = 0; i < upd_n; i++) {
+        upd_t *u = &upd[i];
+        snprintf(msg, sizeof msg, "Checking for updates %d/%d …", i + 1, upd_n);
+        st_busy(msg);
+        for (const char *c = u->repo; *c; c++) if (!isalnum((unsigned char)*c) && *c != '-' && *c != '_') { u->state = -1; break; }
+        if (u->state == -1) { upd_failed++; continue; }
+        snprintf(url, sizeof url, "https://api.github.com/repos/CardputerZero/%s/releases/latest", u->repo);
+        const char *a[] = {"-fsSL", "--max-time", "12", "--connect-timeout", "5", "-H", "Accept: application/vnd.github+json",
+                           "-H", "User-Agent: cardputerzero-launcher", url, NULL};
+        u->state = -1;
+        if (sys_run("curl", a, out, sizeof out, 15000) == 0) {
+            // asset "<prefix><version>_m5stack1_arm64.deb", as the updater picks it
+            static const char suffix[] = "_m5stack1_arm64.deb";
+            for (char *p = strstr(out, u->prefix); p; p = strstr(p + 1, u->prefix)) {
+                char *e = strchr(p, '"');
+                size_t pl = strlen(u->prefix), sl = sizeof suffix - 1;
+                if (!e || p[-1] != '"' || (size_t)(e - p) <= pl + sl || strncmp(e - sl, suffix, sl)) continue;
+                snprintf(u->avail, sizeof u->avail, "%.*s", (int)(e - sl - p - pl), p + pl);
+                u->state = ver_cmp(u->avail, u->have) > 0 ? 2 : 1;
+                break;
+            }
+        }
+        if (u->state == 2) upd_newer++;
+        if (u->state == -1) upd_failed++;
+    }
+    upd_checked = 1;
+    time_t t = time(NULL);
+    strftime(upd_when, sizeof upd_when, "%H:%M", localtime(&t));
+}
+
+static const char *upd_name(const char *pkg)   // the short name (repo) for a package
+{
+    for (int i = 0; i < upd_n; i++) if (!strcmp(upd[i].pkg, pkg)) return upd[i].repo;
+    return pkg;
+}
+
+// /var/lib/applaunch-updater/apps-status as text; returns 1 while a run is going on
+static int upd_status(char *txt, size_t cap)
+{
+    char p[300], s[512];
+    read_line(sys_path("/var/lib/applaunch-updater/apps-status", p, sizeof p), s, sizeof s);
+    txt[0] = 0;
+    if (!s[0]) return 0;
+    int i = 0, n = 0;
+    char pkg[64] = "";
+    if (!strcmp(s, "starting")) { snprintf(txt, cap, "starting …"); return 1; }
+    if (sscanf(s, "checking:%d:%d:%63[^:]", &i, &n, pkg) >= 2) { snprintf(txt, cap, "checking %d/%d …", i, n); return 1; }
+    if (sscanf(s, "downloading:%d:%d:%63[^:]", &i, &n, pkg) == 3) { snprintf(txt, cap, "downloading %s …", upd_name(pkg)); return 1; }
+    if (sscanf(s, "installing:%d:%d:%63[^:]", &i, &n, pkg) == 3) { snprintf(txt, cap, "installing %s …", upd_name(pkg)); return 1; }
+    if (!strncmp(s, "succeeded:", 10)) {
+        const char *up = strstr(s, "updated="), *fa = strstr(s, "failed=");
+        int nu = 0, nf = 0;
+        for (const char *c = up ? up + 8 : ""; *c && *c != '|'; c++) if (*c == ':') nu++;
+        for (const char *c = fa ? fa + 7 : ""; *c; c++) if (*c == ':') nf++;
+        if (nf) snprintf(txt, cap, "done · %d new, %d failed", nu, nf);
+        else snprintf(txt, cap, nu ? "done · %d updated" : "done · nothing to do", nu);
+        return 0;
+    }
+    if (!strncmp(s, "failed:", 7)) { snprintf(txt, cap, "failed (%.40s)", s + 7); return 0; }
+    if (!strcmp(s, "cancelled")) { snprintf(txt, cap, "cancelled"); return 0; }
+    snprintf(txt, cap, "%.60s", s);
+    return 0;
 }
 
 // ---- read without rights: date/time settings, 5 V outputs ----

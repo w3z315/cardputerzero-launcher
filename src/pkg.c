@@ -165,3 +165,14 @@ int sudo_cmd(const char *const cmd[], const char *password, char *out, size_t ca
                                 strstr(out, "no password was provided"))) return SUDO_BAD_PW;
     return rc;
 }
+
+// Installed version of pkg, 0 on success.
+int pkg_version(const char *pkg, char *out, size_t cap)
+{
+    char buf[256];
+    char *argv[] = {(char *)dpkg_query(), "-W", "-f=${Version}", (char *)pkg, NULL};
+    if (!pkg_name_ok(pkg) || run_cmd(argv, NULL, buf, sizeof buf, 15000) != 0 || !buf[0]) return -1;
+    buf[strcspn(buf, "\n")] = 0;
+    snprintf(out, cap, "%s", buf);
+    return 0;
+}

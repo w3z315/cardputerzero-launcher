@@ -4,6 +4,7 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+- Settings → System → Updates: checks the preinstalled apps against their GitHub releases, lists old → new before anything installs, and starts the stock updater (no password needed for members of the sudo group).
 - Settings → System: date and time (network time on/off, set the time by hand), 5 V on the EXT and Grove ports, restart and power off. Changes that need root ask for the sudo password, which is not stored.
 - Repository: contributor guide, notes for coding agents, issue and pull request templates, CI that builds the package and renders before/after screenshots of every pull request, and a PC simulator for screenshots (`tools/screenshot.py`).
 - README: comparison with the stock launcher, update, uninstall and troubleshooting sections.

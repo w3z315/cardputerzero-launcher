@@ -14,15 +14,15 @@ static void st_run(int id);
 static const char *key_char(int code);
 
 enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO };
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_TIME, P_N };
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_N };
 static const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
                                             "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
-                                            "Saved networks", "System", "Set the time"};
+                                            "Saved networks", "System", "Updates", "Set the time"};
 enum {
     I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
     I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
     I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH,
-    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY
+    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN
 };
 typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
 static srow_t st_rows[80];
@@ -124,7 +124,7 @@ static void build_settings(void)
         st_add(SR_PAGE, I_PAGE, P_LOOK, "Look", "Pictures, colour");
         st_add(SR_PAGE, I_PAGE, P_APPS, "Apps", "Favourites, categories");
         st_add(SR_PAGE, I_PAGE, P_INFO, "Info", "Battery, storage");
-        st_add(SR_PAGE, I_PAGE, P_SYSTEM, "System", "Time, 5 V, restart");
+        st_add(SR_PAGE, I_PAGE, P_SYSTEM, "System", "Updates, time, restart");
         st_add(SR_HEAD, I_NONE, 0, "More", NULL);
         st_add(SR_ACTION, I_HELP, 0, "Key help", "fn+H");
         st_add(SR_ACTION, I_OLD, 0, "Open old launcher", "ESC 1.5 s returns");
@@ -221,8 +221,15 @@ static void build_settings(void)
     case P_CATS:
         for (int i = 0; i < g_napps; i++) st_add(SR_VALUE, I_CAT, i, g_apps[i].name, CAT_NAMES[g_apps[i].cat]);
         break;
-    case P_SYSTEM:
+    case P_SYSTEM: {
         if (!sy.ok) sys_refresh();
+        char ust[96];
+        int run = upd_status(ust, sizeof ust);
+        st_add(SR_HEAD, I_NONE, 0, "Software", NULL);
+        if (run) snprintf(v, sizeof v, "%s", ust);
+        else if (upd_checked) snprintf(v, sizeof v, upd_newer ? "%d available" : "up to date", upd_newer);
+        else snprintf(v, sizeof v, "check");
+        st_add(SR_PAGE, I_PAGE, P_UPDATES, "Updates", v);
         st_add(SR_HEAD, I_NONE, 0, "Date & time", NULL);
         fmt_now(v, sizeof v);
         st_add(SR_INFO, I_NONE, 0, "Now", v);
@@ -237,6 +244,30 @@ static void build_settings(void)
         st_add(SR_ACTION, I_REBOOT, 0, "Restart …", "");
         st_add(SR_ACTION, I_POWEROFF, 0, "Power off …", "");
         break;
+    }
+    case P_UPDATES: {   // the stock updater's allowlist; APPLaunch itself updates only from APPLaunch
+        if (!upd_loaded) upd_load();
+        char ust[96];
+        int run = upd_status(ust, sizeof ust);
+        if (ust[0]) st_add(SR_INFO, I_NONE, 0, run ? "Updating" : "Last run", ust);
+        if (upd_checked) snprintf(v, sizeof v, "checked %s", upd_when); else v[0] = 0;
+        st_add(SR_ACTION, I_UPD_CHECK, 0, "Check for updates", v);
+        if (upd_newer && !run) { snprintf(b, sizeof b, "Update now (%d) …", upd_newer); st_add(SR_ACTION, I_UPD_RUN, 0, b, ""); }
+        st_add(SR_HEAD, I_NONE, 0, "Preinstalled apps", NULL);
+        if (!upd_n) st_add(SR_INFO, I_NONE, 0, "None found", "updater missing?");
+        for (int i = 0; i < upd_n; i++) {
+            upd_t *u = &upd[i];
+            if (u->state == 2) snprintf(v, sizeof v, "%s → %s", u->have, u->avail);
+            else if (u->state == 1) snprintf(v, sizeof v, "%s · up to date", u->have);
+            else if (u->state == -1) snprintf(v, sizeof v, "%s · check failed", u->have);
+            else snprintf(v, sizeof v, "%s", u->have);
+            st_add(SR_INFO, I_NONE, 0, u->repo, v);
+        }
+        st_add(SR_HEAD, I_NONE, 0, "Launcher", NULL);
+        snprintf(b, sizeof b, "APPLaunch %s", al_version[0] ? al_version : "–");
+        st_add(SR_INFO, I_NONE, 0, b, "only from APPLaunch");
+        break;
+    }
     case P_TIME: {
         static const char *const L[5] = {"Year", "Month", "Day", "Hour", "Minute"};
         int val[5] = {st_tm.tm_year + 1900, st_tm.tm_mon + 1, st_tm.tm_mday, st_tm.tm_hour, st_tm.tm_min};
@@ -328,17 +359,30 @@ static void build_settings(void)
     if (st_rows[st_sel].type == SR_HEAD) st_sel++;
 }
 
-// Called every loop turn: keeps the clock on the System page current.
+// Called every loop turn: keeps the clock and a running update current on the System pages.
 static int settings_tick(void)
 {
-    if (mode != M_SETTINGS || ti_purpose || st_confirm || st_page != P_SYSTEM) return 0;
-    static int last_min = -1;
+    if (mode != M_SETTINGS || ti_purpose || st_confirm || (st_page != P_SYSTEM && st_page != P_UPDATES)) return 0;
+    static int last_min = -1, was_running;
+    static long long last_mt;
+    int rebuild = 0;
     time_t t = time(NULL);
     int m = localtime(&t)->tm_min;
-    if (m == last_min) return 0;
-    last_min = m;
-    build_settings();
-    return 1;
+    if (st_page == P_SYSTEM && m != last_min) { last_min = m; rebuild = 1; }
+    char p[300];
+    struct stat stt;
+    if (!stat(sys_path("/var/lib/applaunch-updater/apps-status", p, sizeof p), &stt)) {
+        long long mt = stt.st_mtim.tv_sec * 1000000000LL + stt.st_mtim.tv_nsec;
+        if (mt != last_mt) {
+            last_mt = mt; rebuild = 1;
+            char ust[96];
+            int run = upd_status(ust, sizeof ust);
+            if (was_running && !run && upd_loaded) upd_load();   // versions changed
+            was_running = run;
+        }
+    }
+    if (rebuild) build_settings();
+    return rebuild;
 }
 
 static void open_settings(int page)
@@ -354,6 +398,7 @@ static void st_go(int page)
     if (page == P_WIFI) { st_busy("Scanning Wi-Fi …"); nm_scan(1); }
     if (page == P_NET) nw_info_ok = 0;
     if (page == P_SYSTEM) sys_refresh();
+    if (page == P_UPDATES) upd_load();
     if (page == P_TIME) { time_t t = time(NULL); localtime_r(&t, &st_tm); st_tm.tm_sec = 0; }
     if (st_depth < 8) { st_stack[st_depth] = st_page; st_stack_sel[st_depth] = st_sel; st_depth++; }
     st_page = page; st_sel = 0; st_top = 0;
@@ -563,6 +608,14 @@ static void st_run(int id)   // actions after confirmation (or without one)
     }
     case I_NTP: su_start(sy.ntp ? SU_NTP_OFF : SU_NTP_ON); break;
     case I_TAPPLY: su_start(SU_SETTIME); break;
+    case I_UPD_CHECK: upd_check(); build_settings(); break;
+    case I_UPD_RUN: {   // polkit lets members of "sudo" start this unit without a password
+        const char *a[] = {"start", "--no-block", "applaunch-apps-updater.service", NULL};
+        if (sys_run("systemctl", a, out, sizeof out, 20000)) show_toast("Not allowed to start the updater");
+        else show_toast("Updating in the background");
+        upd_checked = 0; upd_newer = 0;
+        build_settings(); break;
+    }
     case I_REBOOT: case I_POWEROFF: {   // logind allows this to the active local session
         const char *a[] = {id == I_REBOOT ? "reboot" : "poweroff", NULL};
         st_busy(id == I_REBOOT ? "Restarting …" : "Powering off …");
@@ -590,6 +643,7 @@ static const char *confirm_text(int id)
     case I_NTP: return sy.ntp ? "Turn network time off?\nThen set it by hand · sudo password" : "Turn network time on?\nNeeds the sudo password.";
     case I_EXT5V: return sy.ext5v ? "Turn off 5 V on the EXT port?\nA connected cap loses power." : "Turn on 5 V on the EXT port?\nOnly with a matching cap or device.";
     case I_GROVE5V: return sy.grove5v ? "Turn off 5 V on the Grove port?\nA Grove device loses power." : "Turn on 5 V on the Grove port?\nOnly with a matching Grove device.";
+    case I_UPD_RUN: snprintf(st_confirm_buf, sizeof st_confirm_buf, "Update %d app%s?\nRuns in the background, takes minutes.", upd_newer, upd_newer == 1 ? "" : "s"); return st_confirm_buf;
     case I_REBOOT: return "Restart?\nRunning apps are closed.";
     case I_POWEROFF: return "Power off?\nRunning apps are closed.";
     case I_TAPPLY: strftime(st_confirm_buf, sizeof st_confirm_buf, "Set the time to %Y-%m-%d %H:%M?\nNeeds the sudo password.", &st_tm); return st_confirm_buf;
@@ -809,7 +863,7 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"Storage", P_INFO, I_NONE}, {"IP address", P_INFO, I_NONE}, {"Key help", P_MAIN, I_HELP},
     {"Old launcher", P_MAIN, I_OLD}, {"Wi-Fi", P_NET, I_WIFI_ON}, {"Network", P_NET, I_NONE},
     {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH},
-    {"System", P_SYSTEM, I_NONE}, {"Date and time", P_SYSTEM, I_NTP}, {"Network time (NTP)", P_SYSTEM, I_NTP},
+    {"System", P_SYSTEM, I_NONE}, {"Updates", P_UPDATES, I_UPD_CHECK}, {"Date and time", P_SYSTEM, I_NTP}, {"Network time (NTP)", P_SYSTEM, I_NTP},
     {"5 V on the EXT port", P_SYSTEM, I_EXT5V}, {"5 V on the Grove port", P_SYSTEM, I_GROVE5V},
     {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
 #define NST_SEARCH ((int)(sizeof ST_SEARCH / sizeof *ST_SEARCH))
@@ -820,7 +874,7 @@ static void open_setting_hit(int k)
     int page = ST_SEARCH[k].page;
     if (page != P_MAIN) {
         int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED ? P_NET
-                   : page == P_TIME ? P_SYSTEM : P_MAIN;
+                   : page == P_TIME || page == P_UPDATES ? P_SYSTEM : P_MAIN;
         if (parent != P_MAIN) { st_go(parent); }
         st_go(page);
     }
