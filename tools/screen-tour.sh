@@ -25,3 +25,5 @@ shot p 11-settings.png ok 12-settings-display.png esc x x x ok 13-settings-look.
 shot p x x x x ok 14-settings-apps.png esc f f ok 15-settings-network.png
 shot help 16-help-1.png c 17-help-2.png c 18-help-3.png
 shot tab:3.5 19-lock.png
+shot p x x x x x x ok 20-settings-system.png x x x x x x x x ok 21-confirm-power-off.png
+shot p x x x x x x ok x x ok 22-confirm-ntp.png right ok 23-sudo-password.png

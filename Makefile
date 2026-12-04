@@ -6,7 +6,7 @@ CFLAGS += -Wall -Wextra -std=gnu11 -funsigned-char
 SRC = src/main.c src/gfx.c src/apps.c src/wall.c src/sys.c src/pkg.c
 VERSION ?= 0.5.1
 
-build/cardputerzero-launcher: $(SRC) src/launcher.h src/font_data.h src/settings.inc src/net.inc
+build/cardputerzero-launcher: $(SRC) src/launcher.h src/font_data.h src/settings.inc src/net.inc src/system.inc
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $(SRC) -lm
 

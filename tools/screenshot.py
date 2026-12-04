@@ -23,7 +23,8 @@ By default the launcher sees a generated set of demo apps (no icons, so tiles sh
 initials) and a fresh, empty config in a temporary HOME. --root uses a copy of a
 device's /usr/share/APPLaunch instead, for screenshots with the real icons.
 
-Commands the launcher would run (nmcli, sudo, dpkg-query) are replaced by stubs, the
+Commands the launcher would run (nmcli, sudo, dpkg-query, systemctl, timedatectl) are
+replaced by stubs, /sys files it reads (5 V outputs) come from a temporary tree, the
 backlight is a temporary file, and apps in the demo set run /bin/true. Nothing on the
 PC is changed outside the temporary directory.
 
@@ -129,10 +130,26 @@ class Sim:
         bl = os.path.join(tmp, "backlight")
         with open(bl, "w") as f:
             f.write("60\n")
+        fakebin, sysroot = os.path.join(tmp, "bin"), os.path.join(tmp, "sysroot")
+        os.makedirs(fakebin)
+        stubs = {   # what the System page reads; every other call does nothing and succeeds
+            "timedatectl": 'case "$1" in show) printf "Timezone=Etc/UTC\\nNTP=yes\\nNTPSynchronized=yes\\n" ;; esac',
+            "systemctl": 'case "$1" in is-active) echo inactive ;; is-enabled) echo disabled ;; esac',
+            "sudo": '[ "$1" = -n ] && { echo "sudo: a password is required" >&2; exit 1; }; cat >/dev/null; echo "Sorry, try again." >&2; exit 1',
+        }
+        for name, body in stubs.items():
+            with open(os.path.join(fakebin, name), "w") as f:
+                f.write("#!/bin/sh\n%s\nexit 0\n" % body)
+            os.chmod(os.path.join(fakebin, name), 0o755)
+        for led in ("ext_5v_out", "grove_5v_out"):
+            os.makedirs(os.path.join(sysroot, "sys", "class", "leds", led))
+            with open(os.path.join(sysroot, "sys", "class", "leds", led, "brightness"), "w") as f:
+                f.write("0\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith("LAUNCHER_") and k != "XDG_CONFIG_HOME"}
         env.update(HOME=home, LAUNCHER_FB=self.fb, LAUNCHER_KBD=self.kbd, LAUNCHER_ROOT=root,
                    LAUNCHER_BACKLIGHT=bl, LAUNCHER_SIM_BATTERY=str(battery),
-                   LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO="/bin/false", LAUNCHER_DPKG_QUERY="/bin/false")
+                   LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY="/bin/false",
+                   LAUNCHER_FAKEBIN=fakebin, LAUNCHER_SYSROOT=sysroot)
         self.log = open(os.path.join(tmp, "launcher.log"), "w")
         cmd = [binary]
         if clock:   # libfaketime: a fixed wall clock for reproducible PNGs; timers keep real time

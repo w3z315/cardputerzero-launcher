@@ -149,6 +149,8 @@ int run_cmd(char *const argv[], const char *input, char *out, size_t cap, int ti
 int pkg_of_file(const char *path, char *pkg, size_t cap);
 int pkg_info(const char *pkg, pkg_info_t *pi);
 int pkg_remove(const char *pkg, const char *password, char *msg, size_t cap);
+enum { SUDO_NEED_PW = 1000, SUDO_BAD_PW = 1001 };
+int sudo_cmd(const char *const cmd[], const char *password, char *out, size_t cap, int timeout_ms);
 void app_forget(const char *id);   // drop an uninstalled app from the list and the config
 
 // learning search: which app was started for a query (most recent last, at most PICKS_MAX)
