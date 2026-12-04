@@ -1,9 +1,15 @@
-// Bluetooth (included into settings.inc): BlueZ over D-Bus with sd-bus from libsystemd.so.0,
+// Bluetooth: BlueZ over D-Bus with sd-bus from libsystemd.so.0,
 // loaded at run time (no -dev package, and the launcher still runs without it). BlueZ's D-Bus policy
 // lets every local user talk to org.bluez, so nothing here needs root. Pairing uses our own
 // org.bluez.Agent1 (KeyboardDisplay); it is registered only when pairing or visibility is used.
 // Test hook: LAUNCHER_BT_BUS=session talks to tools/fake_bluez.py on a private session bus.
+#define _GNU_SOURCE
+#include "settings.h"
+#include <dirent.h>
 #include <dlfcn.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <string.h>
 
 typedef struct sd_bus sd_bus;
 typedef struct sd_bus_message sd_bus_message;
@@ -63,13 +69,13 @@ static int bt_load(void)
 }
 
 // ---- state from ObjectManager.GetManagedObjects ----
-typedef struct { char path[96], addr[24], alias[64]; int has_name, paired, connected, trusted, rssi; } btdev_t;
-static struct { int ok, powered, discoverable, discovering, blocked; char path[96], alias[64], addr[24]; } bta;
-static btdev_t btd[40];
-static int btd_n, bt_named_only_default = 1;
-static char bt_busy_path[96];   // device with a running Connect/Pair
+btadapter_t bta;
+btdev_t btd[40];
+int btd_n;
+static int bt_named_only_default = 1;
+char bt_busy_path[96];   // device with a running Connect/Pair
 
-static int bt_named_only(void) { return g_cfg.bt_named_only < 0 ? bt_named_only_default : g_cfg.bt_named_only; }
+int bt_named_only(void) { return g_cfg.bt_named_only < 0 ? bt_named_only_default : g_cfg.bt_named_only; }
 
 static int rfkill_bt_blocked(void)   // /sys/class/rfkill/*/type == bluetooth, soft or hard blocked
 {
@@ -105,7 +111,7 @@ static void bt_variant(sd_bus_message *m, int *i, char *s, size_t cap)
     sd.exit(m);
 }
 
-static void bt_refresh(void)
+void bt_refresh(void)
 {
     bta.ok = 0; btd_n = 0;
     bta.blocked = rfkill_bt_blocked();
@@ -182,7 +188,7 @@ static void bt_refresh(void)
         }
 }
 
-static int bt_set(const char *prop, int on)
+int bt_set(const char *prop, int on)
 {
     if (bt_load() || !bta.ok) return -1;
     sd_bus_error err = {0};
@@ -192,7 +198,17 @@ static int bt_set(const char *prop, int on)
     return r < 0 ? -1 : 0;
 }
 
-static int bt_simple(const char *path, const char *ifc, const char *method, const char *types, const char *arg)
+int bt_set_alias(const char *name)
+{
+    if (bt_load()) return -1;
+    sd_bus_error err = {0};
+    if (sd.set_property(bt_bus, BT_DEST, bta.path, "org.bluez.Adapter1", "Alias", &err, "s", name) >= 0) show_toast("Name changed");
+    else show_toast("Name not changed");
+    sd.error_free(&err);
+    return 0;
+}
+
+int bt_simple(const char *path, const char *ifc, const char *method, const char *types, const char *arg)
 {
     if (bt_load()) return -1;
     sd_bus_error err = {0};
@@ -208,8 +224,7 @@ static int bt_simple(const char *path, const char *ifc, const char *method, cons
 }
 
 // ---- agent: BlueZ asks us for PINs and confirmations ----
-enum { BA_NONE, BA_PIN, BA_PASSKEY, BA_CONFIRM, BA_AUTH, BA_SERVICE };
-static struct { int kind; sd_bus_message *call; char dev[64]; unsigned passkey; } ag;
+btagent_t ag;
 static int bt_agent_on;
 static sd_bus_slot *bt_agent_slot;
 
@@ -221,7 +236,7 @@ static const char *bt_dev_name(const char *path, char *buf, size_t cap)
     return buf;
 }
 
-static void bt_agent_answer(int ok, const char *text)   // the user's answer to ag.kind
+void bt_agent_answer(int ok, const char *text)   // the user's answer to ag.kind
 {
     if (!ag.call) { ag.kind = BA_NONE; return; }
     if (!ok) sd.reply_errorf(ag.call, "org.bluez.Error.Rejected", "rejected");
@@ -232,8 +247,6 @@ static void bt_agent_answer(int ok, const char *text)   // the user's answer to 
     ag.call = NULL;
     ag.kind = BA_NONE;
 }
-
-static void bt_agent_show(void);   // in settings.inc: opens the dialog for ag.kind
 
 static int bt_agent_handler(sd_bus_message *m, void *u, sd_bus_error *e)
 {
@@ -276,7 +289,7 @@ static int bt_agent_handler(sd_bus_message *m, void *u, sd_bus_error *e)
     return 1;
 }
 
-static int bt_agent_register(void)
+int bt_agent_register(void)
 {
     if (bt_agent_on) return 0;
     if (bt_load()) return -1;
@@ -327,7 +340,7 @@ static int bt_done(sd_bus_message *m, void *u, sd_bus_error *e)
     return 1;
 }
 
-static int bt_async(const char *path, const char *method, const char *what, uint64_t usec)
+int bt_async(const char *path, const char *method, const char *what, uint64_t usec)
 {
     if (bt_load()) return -1;
     sd_bus_message *c = NULL;
@@ -339,14 +352,14 @@ static int bt_async(const char *path, const char *method, const char *what, uint
 }
 
 // main loop hooks
-static int bt_fd(short *events)
+int bt_fd(short *events)
 {
     if (!bt_bus) return -1;
     int ev = sd.get_events(bt_bus);
     *events = (short)(ev < 0 ? POLLIN : ev);
     return sd.get_fd(bt_bus);
 }
-static int bt_process(void)   // 1 when something arrived
+int bt_process(void)   // 1 when something arrived
 {
     if (!bt_bus) return 0;
     int any = 0;

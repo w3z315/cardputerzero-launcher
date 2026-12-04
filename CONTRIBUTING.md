@@ -27,11 +27,21 @@ To build the arm64 package you need Docker or Podman (`./build.sh`), or a Cardpu
 
 | File | What it does |
 |---|---|
-| `src/main.c` | Main loop, all screens (grid, search, app menu, help, lock), key handling, the layout and hint checks |
-| `src/settings.inc` | The settings screens (included into `main.c`) |
-| `src/net.inc` | Wi-Fi and Ethernet through `nmcli` (included into `main.c`) |
-| `src/bt.inc` | Bluetooth through BlueZ over D-Bus (`libsystemd.so.0` loaded at run time; included into `settings.inc`) |
-| `src/system.inc` | Settings → System: date and time, 5 V outputs, restart, power off (included into `settings.inc`) |
+| `src/main.c` | Main loop, `render()` and key dispatch between the screens, the status file, the version |
+| `src/ui.h` | Shared state and functions of the screen units below |
+| `src/fb.c` | Framebuffer and keyboard devices, key codes to characters |
+| `src/display.c` | Battery, dimming and display off, lock screen, empty-battery countdown |
+| `src/draw.c` | Header, hint bar and toast, app icons and other shared drawing |
+| `src/grid.c` | Tabs, sort orders, the tile grid and its keys, favourite slots |
+| `src/search.c` | Search |
+| `src/menu.c` | App menu and the uninstall dialog |
+| `src/help.c` | Key help (fn+H) |
+| `src/launch.c` | Starting apps, ESC held to end them |
+| `src/checks.c` | `--layout-check` and `--hint-check` |
+| `src/settings.c` | The settings screens; `src/settings.h` is shared by the settings units |
+| `src/net.c` | Wi-Fi and Ethernet through `nmcli` |
+| `src/bt.c` | Bluetooth through BlueZ over D-Bus (`libsystemd.so.0` loaded at run time) |
+| `src/system.c` | Settings → System: updates, date and time, 5 V outputs, restart, power off |
 | `src/apps.c` | `.desktop` parsing, categories, sorting, search, the config file |
 | `src/gfx.c` | Drawing: rectangles, rounded corners, text, icons |
 | `src/wall.c` | Background and lock pictures, accent colour |

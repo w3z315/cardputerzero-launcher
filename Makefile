@@ -11,8 +11,9 @@
 CC ?= gcc
 CFLAGS ?= -O2 -g
 WARN = -Wall -Wextra -std=gnu11 -funsigned-char
-SRC = src/main.c src/gfx.c src/apps.c src/wall.c src/sys.c src/pkg.c
-DEPS = $(SRC) $(wildcard src/*.h src/*.inc)
+SRC = src/main.c src/fb.c src/display.c src/draw.c src/grid.c src/search.c src/menu.c src/help.c src/launch.c \
+      src/checks.c src/settings.c src/net.c src/system.c src/bt.c src/gfx.c src/apps.c src/wall.c src/sys.c src/pkg.c
+DEPS = $(SRC) $(wildcard src/*.h)
 LIBS = -lm
 VERSION ?= $(shell sed -n 's/^\#define VERSION "\(.*\)"/\1/p' src/main.c)
 BUILD ?= build
