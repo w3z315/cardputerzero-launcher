@@ -23,8 +23,9 @@ By default the launcher sees a generated set of demo apps (no icons, so tiles sh
 initials) and a fresh, empty config in a temporary HOME. --root uses a copy of a
 device's /usr/share/APPLaunch instead, for screenshots with the real icons.
 
-Commands the launcher would run (nmcli, sudo, dpkg-query, systemctl, timedatectl) are
-replaced by stubs, /sys files it reads (5 V outputs) come from a temporary tree, the
+Commands the launcher would run (nmcli, sudo, dpkg-query, systemctl, timedatectl, curl) are
+replaced by stubs, system files it reads (5 V outputs, the app updater's list and status)
+come from a temporary tree, the
 backlight is a temporary file, and apps in the demo set run /bin/true. Nothing on the
 PC is changed outside the temporary directory.
 
@@ -135,6 +136,13 @@ class Sim:
         stubs = {   # what the System page reads; every other call does nothing and succeeds
             "timedatectl": 'case "$1" in show) printf "Timezone=Etc/UTC\\nNTP=yes\\nNTPSynchronized=yes\\n" ;; esac',
             "systemctl": 'case "$1" in is-active) echo inactive ;; is-enabled) echo disabled ;; esac',
+            # installed versions of the stock apps the updater knows; everything else "not installed"
+            "dpkg-query": 'case "$3" in m5cardputerzero-files) printf 1.0.3 ;; m5cardputerzero-music) printf 1.0.2 ;; '
+                          'm5cardputerzero-piano) printf 1.0.1 ;; applaunch) printf 0.6.111 ;; *) exit 1 ;; esac',
+            # the GitHub release API: Files has a newer release
+            "curl": 'for a; do u=$a; done; case "$u" in *Files*) v=1.0.4; p=m5cardputerzero-files_ ;; '
+                    '*Music*) v=1.0.2; p=m5cardputerzero-music_ ;; *) v=1.0.1; p=m5cardputerzero-piano_ ;; esac; '
+                    'printf \'{"tag_name": "v%s", "assets": [{"name": "%s%s_m5stack1_arm64.deb"}]}\' $v $p $v',
             "sudo": '[ "$1" = -n ] && { echo "sudo: a password is required" >&2; exit 1; }; cat >/dev/null; echo "Sorry, try again." >&2; exit 1',
         }
         for name, body in stubs.items():
@@ -145,10 +153,18 @@ class Sim:
             os.makedirs(os.path.join(sysroot, "sys", "class", "leds", led))
             with open(os.path.join(sysroot, "sys", "class", "leds", led, "brightness"), "w") as f:
                 f.write("0\n")
+        os.makedirs(os.path.join(sysroot, "usr", "libexec"))
+        with open(os.path.join(sysroot, "usr", "libexec", "applaunch-apps-updater"), "w") as f:
+            f.write("APPS='m5cardputerzero-files|Files|m5cardputerzero-files_\n"
+                    "m5cardputerzero-music|Music|m5cardputerzero-music_\n"
+                    "m5cardputerzero-piano|Piano|m5cardputerzero-piano_'\n")
+        os.makedirs(os.path.join(sysroot, "var", "lib", "applaunch-updater"))
+        with open(os.path.join(sysroot, "var", "lib", "applaunch-updater", "apps-status"), "w") as f:
+            f.write("succeeded:updated=|failed=\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith("LAUNCHER_") and k != "XDG_CONFIG_HOME"}
         env.update(HOME=home, LAUNCHER_FB=self.fb, LAUNCHER_KBD=self.kbd, LAUNCHER_ROOT=root,
                    LAUNCHER_BACKLIGHT=bl, LAUNCHER_SIM_BATTERY=str(battery),
-                   LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY="/bin/false",
+                   LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY=os.path.join(fakebin, "dpkg-query"),
                    LAUNCHER_FAKEBIN=fakebin, LAUNCHER_SYSROOT=sysroot)
         self.log = open(os.path.join(tmp, "launcher.log"), "w")
         cmd = [binary]
