@@ -11,16 +11,15 @@ An app launcher for the M5Stack CardputerZero, a handheld Linux computer with a 
 ```sh
 make                                    # host build: build/cardputerzero-launcher
 python3 tools/check_chars.py            # UI strings only use baked glyphs
-tools/screenshot.py --write-demo-root /tmp/demo
-HOME=$(mktemp -d) LAUNCHER_ROOT=/tmp/demo build/cardputerzero-launcher --layout-check
-HOME=$(mktemp -d) LAUNCHER_ROOT=/tmp/demo build/cardputerzero-launcher --hint-check
+make check                              # font, layout and hint checks + scripted flows under ASan/UBSan
+make fuzz                               # config and .desktop parsers, about a minute
 tools/screenshot.py out.png [keys…]     # render a screen in the simulator
 tools/screen-tour.sh DIR [binary]       # the standard ~20 screens
 ./build.sh [version]                    # arm64 .deb via Docker/Podman (version from src/main.c)
 make cross                              # arm64 binary only, with aarch64-linux-gnu-gcc
 ```
 
-All of these run on a Linux PC without a device. Run the first four before you say you are done.
+All of these run on a Linux PC without a device (the sanitizer builds need `libasan`/`libubsan`, part of gcc on Debian and Ubuntu). Run `make check` before you say you are done; add a flow to `tools/check.py` when you add behaviour that a script can observe (state file, log, stub calls).
 
 ## Screenshots: the one firm rule
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Htop
+Exec=htop
+Terminal=true
+NoDisplay=false
+Categories=System;Monitor;
+
+[Desktop Action new]
+Name=Other

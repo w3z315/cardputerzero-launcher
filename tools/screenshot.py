@@ -126,7 +126,7 @@ def write_png(path, frame, scale):
 class Sim:
     proc = out = log = bus = bluez = None
 
-    def start(self, binary, root, home, battery, tmp, clock=None):
+    def start(self, binary, root, home, battery, tmp, clock=None, env_extra=None):
         self.fb = os.path.join(tmp, "fb.raw")
         self.kbd = os.path.join(tmp, "kbd.fifo")
         os.mkfifo(self.kbd)
@@ -147,9 +147,11 @@ class Sim:
                     'printf \'{"tag_name": "v%s", "assets": [{"name": "%s%s_m5stack1_arm64.deb"}]}\' $v $p $v',
             "sudo": '[ "$1" = -n ] && { echo "sudo: a password is required" >&2; exit 1; }; cat >/dev/null; echo "Sorry, try again." >&2; exit 1',
         }
+        self.tmp = tmp
+        calls = os.path.join(tmp, "calls.log")   # what the launcher ran (arguments only, never stdin)
         for name, body in stubs.items():
             with open(os.path.join(fakebin, name), "w") as f:
-                f.write("#!/bin/sh\n%s\nexit 0\n" % body)
+                f.write('#!/bin/sh\necho "%s $*" >> %s\n%s\nexit 0\n' % (name, calls, body))
             os.chmod(os.path.join(fakebin, name), 0o755)
         for led in ("ext_5v_out", "grove_5v_out"):
             os.makedirs(os.path.join(sysroot, "sys", "class", "leds", led))
@@ -188,6 +190,7 @@ class Sim:
                    LAUNCHER_BACKLIGHT=bl, LAUNCHER_SIM_BATTERY=str(battery),
                    LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY=os.path.join(fakebin, "dpkg-query"),
                    LAUNCHER_FAKEBIN=fakebin, LAUNCHER_SYSROOT=sysroot, XDG_RUNTIME_DIR=tmp)
+        env.update(env_extra or {})
         self.log = open(os.path.join(tmp, "launcher.log"), "w")
         cmd = [binary]
         if clock:   # libfaketime: a fixed wall clock for reproducible PNGs; timers keep real time
@@ -206,6 +209,21 @@ class Sim:
                 time.sleep(0.05)
         os.set_blocking(self.out, True)
         self.wait_stable(3.0)
+
+    def state(self):
+        """The launcher's state line as a dict (app, mode, page, locked, screen, dialog, crit)."""
+        try:
+            with open(os.path.join(self.tmp, "cardputerzero-launcher.status")) as f:
+                return dict(kv.split("=", 1) for kv in f.read().split())
+        except OSError:
+            return {}
+
+    def text(self, name):
+        """Contents of a file in the simulator's directory: launcher.log, calls.log, bluez.log."""
+        p = os.path.join(self.tmp, name)
+        if name == "launcher.log" and self.log:
+            self.log.flush()
+        return open(p).read() if os.path.exists(p) else ""
 
     def frame(self):
         with open(self.fb, "rb") as f:

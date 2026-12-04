@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Name[de]=Dateien
+Comment=Browse the SD card
+Exec=/usr/bin/files %U
+Icon=share/images/files.png
+Categories=Utility;FileManager;
+Terminal=false

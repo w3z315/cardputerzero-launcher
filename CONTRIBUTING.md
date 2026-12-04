@@ -69,14 +69,12 @@ The launcher has a consistent feel. Please keep it:
 Run these before you push. CI runs them too.
 
 ```sh
-make                                   # must build; please don't add warnings
-python3 tools/check_chars.py           # every character in UI strings is in the baked font
-
-# layout and hint bar checks, against the demo apps
-tools/screenshot.py --write-demo-root /tmp/demo
-HOME=$(mktemp -d) LAUNCHER_ROOT=/tmp/demo build/cardputerzero-launcher --layout-check
-HOME=$(mktemp -d) LAUNCHER_ROOT=/tmp/demo build/cardputerzero-launcher --hint-check
+make                # must build; please don't add warnings
+make check          # font check, --layout-check, --hint-check and scripted flows (tools/check.py)
+make fuzz           # mutation fuzzer for config.json and .desktop parsing (FUZZ_ROUNDS=… to change)
 ```
+
+`make check` builds a second binary with AddressSanitizer and UndefinedBehaviorSanitizer (`build/asan/`) and runs the flows in `tools/check.py` with it: each starts the launcher in the simulator, presses keys and checks the state file (`$XDG_RUNTIME_DIR/cardputerzero-launcher.status`), the launcher's log and the calls the stubbed commands received. A new feature that changes state or calls a command should get a flow there. The Bluetooth flows need `python3-dbus`, `python3-gi` and `dbus-daemon`; without them they are skipped.
 
 ## Screenshots
 

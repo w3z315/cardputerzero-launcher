@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "favorites": ["files", "music", null, "camera_app", null, null, null, null, null, "clock"],
+  "categories": {"notes": 3},
+  "hidden": ["sudoku"],
+  "shown": [],
+  "last": "files",
+  "wallpaper": "auto",
+  "accent": "#3CDCFF",
+  "fill_favorites": true,
+  "sort": "frequent",
+  "picks": {"fi": "files", "mu": "music"},
+  "lock": "auto",
+  "dark_time": 60,
+  "dim_time": 20,
+  "off_time": 15,
+  "sounds": false,
+  "batt_off": 3,
+  "bt_named_only": true,
+  "brightness": 70,
+  "counts": {"files": 6, "music": 2},
+  "used": {"files": 1796383684}
+}
