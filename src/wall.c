@@ -169,7 +169,6 @@ void wall_load(const char *setting, const char *accent)
     // soften (3x3 box, radius 1) and darken; darken further when bright parts would hurt legibility
     float *out = malloc(sizeof(float) * SCR_W * SCR_H * 3);
     if (!out) { free(img); goto accent; }
-    int hist[256] = {0};
     for (int y = 0; y < SCR_H; y++)
         for (int x = 0; x < SCR_W; x++) {
             float s[3] = {0};
@@ -183,13 +182,10 @@ void wall_load(const char *setting, const char *accent)
                 }
             float *d = out + (y * SCR_W + x) * 3;
             for (int k = 0; k < 3; k++) d[k] = s[k] / n;
-            int lum = (int)(0.299f * d[0] + 0.587f * d[1] + 0.114f * d[2]);
-            hist[lum > 255 ? 255 : lum]++;
         }
     free(img);
     // Legibility guardrail: muted text (#8C94A8) needs 4.5:1, so no background pixel may exceed a
     // relative luminance of 0.027. Find the largest factor (at most 0.45) that keeps every pixel below.
-    (void)hist;
     static float lin[1024];   // sRGB → linear, sampled
     for (int i = 0; i < 1024; i++) {
         float c = i / 1023.f;

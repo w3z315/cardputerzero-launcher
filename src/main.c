@@ -190,6 +190,8 @@ static const char *const SORT_KEY[3] = {"az", "frequent", "recent"};
 static int sort_mode(void)
 {
     for (int i = 0; i < 3; i++) if (!strcmp(g_cfg.sort, SORT_KEY[i])) return i;
+    if (!strcmp(g_cfg.sort, "haeufig") || !strcmp(g_cfg.sort, "häufig")) return 1;   // configs from the German build
+    if (!strcmp(g_cfg.sort, "zuletzt")) return 2;
     return 0;
 }
 static int s_sort_all;
@@ -1017,7 +1019,7 @@ static void play_sound(const char *file)   // fire and forget, like APPLaunch's 
 
 static void reap_children(void) { while (waitpid(-1, NULL, WNOHANG) > 0) {} }
 
-static void lock_now(int dark)
+static void lock_now(void)
 {
     LOGS("locked, lock screen lit for %d s", lock_off_ms() / 1000);
     g_locked = 1;
@@ -1025,7 +1027,6 @@ static void lock_now(int dark)
     mode = M_GRID;   // menus, search and dialogs close
     pick_slot = -1;
     play_sound("lock.mp3");
-    (void)dark;
     display_on();   // from dimmed: back to the normal brightness for the lock picture
     lock_vis_until = now_ms() + lock_off_ms();
 }
@@ -1756,7 +1757,7 @@ static void key_menu(int code)
 
 static void uninst_close(void)
 {
-    memset(un_pw, 0, sizeof un_pw);
+    explicit_bzero(un_pw, sizeof un_pw);
     mode = M_MENU;
 }
 
@@ -1766,7 +1767,7 @@ static void uninst_run(const char *pw)
     render(now_ms());
     char msg[96];
     int rc = pkg_remove(un_pi.name, pw, msg, sizeof msg);
-    memset(un_pw, 0, sizeof un_pw);
+    explicit_bzero(un_pw, sizeof un_pw);
     if (rc == 1 || rc == 2) {   // sudo wants the password (again)
         if (rc == 2 && ++un_tries >= 3) { show_toast("Wrong password 3 times · cancelled"); mode = M_MENU; return; }
         un_stage = U_PASSWORD;
@@ -2068,11 +2069,12 @@ int main(int argc, char **argv)
 
     int dirty = 1, last_min = -1, swallow = -1, tab_held = 0;
     long long tab_down = 0, kbd_retry = 0;
-    const char *lk = g_cfg.lock[0] ? g_cfg.lock : "auto";
-    int lock_auto = !strcmp(lk, "auto"), lock_off = !strcmp(lk, "off");
     last_input = now_ms();
     while (!g_quit) {
         long long now = now_ms();
+        // read every turn: Settings → Display & lock changes it while the launcher runs
+        const char *lk = g_cfg.lock[0] ? g_cfg.lock : "auto";
+        int lock_auto = !strcmp(lk, "auto"), lock_off = !strcmp(lk, "off");
         reap_children();
         time_t t = time(NULL);
         int min = localtime(&t)->tm_min;
@@ -2117,7 +2119,7 @@ int main(int argc, char **argv)
         // the visible lock screen goes dark after 15 s
         if (!crit_active && !screen_off && !dimmed && !g_locked && dark_ms > 0 && now - last_input >= dark_ms) display_dim();
         if (dimmed && now - dim_since >= dim_ms) {
-            if (lock_auto) { lock_now(0); dirty = 1; } else display_off();
+            if (lock_auto) { lock_now(); dirty = 1; } else display_off();
         }
         if (g_locked && !screen_off && !dimmed && !crit_active && now >= lock_vis_until) { lock_armed = 0; display_off(); }
         // TAB held: hint with progress from 0.5 s, lock (or display off) at 3 s
@@ -2127,7 +2129,7 @@ int main(int argc, char **argv)
             if (f != g_tab_frac) { g_tab_frac = f; dirty = 1; }
             if (h >= TAB_HOLD_MS) {
                 tab_held = 1; g_tab_frac = -1;
-                if (lock_off) display_off(); else lock_now(0);
+                if (lock_off) display_off(); else lock_now();
                 dirty = 1;
             }
         }
