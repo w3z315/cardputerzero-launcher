@@ -153,6 +153,7 @@ class Sim:
             os.makedirs(os.path.join(sysroot, "sys", "class", "leds", led))
             with open(os.path.join(sysroot, "sys", "class", "leds", led, "brightness"), "w") as f:
                 f.write("0\n")
+        open(os.path.join(sysroot, "adb_keys"), "w").close()   # empty, as on a fresh image
         os.makedirs(os.path.join(sysroot, "usr", "libexec"))
         with open(os.path.join(sysroot, "usr", "libexec", "applaunch-apps-updater"), "w") as f:
             f.write("APPS='m5cardputerzero-files|Files|m5cardputerzero-files_\n"
