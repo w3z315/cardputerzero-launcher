@@ -123,10 +123,47 @@ const char *key_char(int code)
         {KEY_0, "0"}, {KEY_SPACE, " "},
         // punctuation arrives as M5's sym-layer placeholder codes (sym layer of the keyboard driver)
         {91, "."}, {71, "-"}, {70, "_"}, {51, "&"}, {72, "+"}, {92, "/"}, {90, ","}, {80, ":"}, {81, "'"},
-        {KEY_MINUS, "-"}, {KEY_DOT, "."}, {KEY_SLASH, "/"},
+        {KEY_MINUS, "-"}, {KEY_EQUAL, "="}, {KEY_LEFTBRACE, "["}, {KEY_RIGHTBRACE, "]"},
+        {KEY_SEMICOLON, ";"}, {KEY_APOSTROPHE, "'"}, {KEY_GRAVE, "`"}, {KEY_BACKSLASH, "\\"},
+        {KEY_DOT, "."}, {KEY_SLASH, "/"},
     };
     for (size_t i = 0; i < sizeof map / sizeof *map; i++) if (map[i].code == code) return map[i].s;
     return NULL;
+}
+
+// Full text-field character mapping (passwords, SSID, Bluetooth name): handles letters, digits,
+// standard punctuation with Shift, and M5's TCA8418 sym-layer placeholder codes.
+int key_char_shift(int code, int shift)
+{
+    // M5 CardputerZero sym-layer placeholder codes (preserve existing hardware mappings first)
+    static const struct { int code; char ch, sh; } sym[] = {
+        {91, '.', '>'}, {71, '-', '_'}, {70, '_', '_'}, {51, '&', '<'}, {72, '+', '+'},
+        {92, '/', '?'}, {90, ',', '<'}, {80, ':', ';'}, {81, '\'', '"'},
+        // additional TCA8418 sym codes used for punctuation on the CardputerZero keyboard
+        {73, '=', '+'}, {74, '[', '{'}, {75, ']', '}'}, {76, '\\', '|'}, {77, '`', '~'},
+        {78, '!', '!'}, {79, '@', '@'}, {82, '#', '#'}, {83, '$', '$'},
+        {93, '%', '%'}, {94, '^', '^'}, {95, '*', '*'}, {96, '(', '('}, {97, ')', ')'},
+        {98, '?', '?'}, {99, '~', '~'},
+    };
+    for (size_t i = 0; i < sizeof sym / sizeof *sym; i++)
+        if (sym[i].code == code) return shift ? sym[i].sh : sym[i].ch;
+
+    // Standard Linux evdev keys with full US Shift layer
+    static const struct { int code; char ch, sh; } std[] = {
+        {KEY_1, '1', '!'}, {KEY_2, '2', '@'}, {KEY_3, '3', '#'}, {KEY_4, '4', '$'}, {KEY_5, '5', '%'},
+        {KEY_6, '6', '^'}, {KEY_7, '7', '&'}, {KEY_8, '8', '*'}, {KEY_9, '9', '('}, {KEY_0, '0', ')'},
+        {KEY_MINUS, '-', '_'}, {KEY_EQUAL, '=', '+'}, {KEY_LEFTBRACE, '[', '{'}, {KEY_RIGHTBRACE, ']', '}'},
+        {KEY_SEMICOLON, ';', ':'}, {KEY_APOSTROPHE, '\'', '"'}, {KEY_GRAVE, '`', '~'}, {KEY_BACKSLASH, '\\', '|'},
+        {KEY_DOT, '.', '>'}, {KEY_SLASH, '/', '?'}, {KEY_SPACE, ' ', ' '},
+    };
+    for (size_t i = 0; i < sizeof std / sizeof *std; i++)
+        if (std[i].code == code) return shift ? std[i].sh : std[i].ch;
+
+    const char *c = key_char(code);
+    if (!c) return 0;
+    char ch = c[0];
+    if (shift && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+    return (unsigned char)ch;
 }
 
 int digit_pos(int code)   // KEY_1..KEY_0 → 0..9

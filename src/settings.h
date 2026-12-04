@@ -5,13 +5,13 @@
 
 // ---- settings.c ----
 enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO, SR_TEXT };   // TEXT: a line of a paragraph
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_ADBINFO, P_BT, P_BTSCAN, P_LICENSES, P_N };
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_TZ, P_ADBINFO, P_BT, P_BTSCAN, P_LICENSES, P_N };
 extern const char *const PAGE_TITLE[P_N];
 enum {
-    I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
+    I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SINK, I_SOUNDS,
     I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
     I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH,
-    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN, I_ADB, I_BATTOFF,
+    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_TZ, I_UPD_CHECK, I_UPD_RUN, I_ADB, I_BATTOFF,
     I_BT_POWER, I_BT_DISC, I_BT_NAME, I_BT_NAMED, I_BT_DEV, I_BT_REMOVE, I_BT_SCAN, I_BT_RESET, I_BT_RESCAN, I_BT_PAIR, I_BT_AGENT
 };
 typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
@@ -52,8 +52,8 @@ const char *sys_path(const char *p, char *buf, size_t cap);
 int sys_run(const char *bin, const char *const args[], char *out, size_t cap, int timeout_ms);
 typedef struct { char pkg[64], repo[48], prefix[64], have[48], avail[48]; int state; } upd_t;   // state: 0 ?, 1 current, 2 newer, -1 check failed
 extern upd_t upd[24];
-extern int upd_n, upd_loaded, upd_checked, upd_newer;
-extern char upd_when[16], al_version[48];
+extern int upd_n, upd_loaded, upd_checked, upd_newer, lch_state;
+extern char upd_when[16], al_version[48], lch_avail[48];
 void upd_load(void);
 void upd_check(void);
 int upd_status(char *txt, size_t cap);
@@ -61,9 +61,10 @@ typedef struct { int ok, ntp, ntp_sync, ext5v, grove5v, adb_active, adb_enabled;
 extern sysinfo_t sy;
 int led_set(const char *name, int on);
 void sys_refresh(void);
-enum { SU_NONE, SU_NTP_ON, SU_NTP_OFF, SU_SETTIME, SU_ADB_ON, SU_ADB_OFF };
+enum { SU_NONE, SU_NTP_ON, SU_NTP_OFF, SU_SETTIME, SU_SETTZ, SU_ADB_ON, SU_ADB_OFF };
 extern int su_pending;
 extern struct tm st_tm;   // the time being set on P_TIME
+extern char st_tz_pick[48];   // the time zone being set on P_TZ
 void su_exec(const char *pw);
 void su_start(int what);
 int batt_poweroff(void);

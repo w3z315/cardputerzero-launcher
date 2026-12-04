@@ -116,7 +116,7 @@ int nm_eth_state(char *out, size_t cap)
     for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n")) {
         char *f[3];
         if (nm_fields(l, f, 3) >= 2 && !strcmp(f[0], "eth0")) {
-            snprintf(out, cap, "%s", !strcmp(f[1], "unavailable") ? "no cable" : !strcmp(f[1], "connected") ? "verbunden" : f[1]);
+            snprintf(out, cap, "%s", !strcmp(f[1], "unavailable") ? "no cable" : !strcmp(f[1], "connected") ? "connected" : f[1]);
             return !strcmp(f[1], "connected");
         }
     }

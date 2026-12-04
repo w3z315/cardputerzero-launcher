@@ -125,7 +125,7 @@ void menu_hints(void)
     else if (menu_pick) draw_hints("1–0", "Pick a slot", "ESC", "cancel", NULL, NULL, NULL);
     else if (menu_items[menu_sel] == MI_UNINST && g_apps[menu_app].pkg_state < 0) {
         gfx_rect(0, SCR_H - HINT_H, SCR_W, HINT_H, C_HEAD);
-        char m[96];
+        char m[120];
         snprintf(m, sizeof m, "Not possible: %s", g_apps[menu_app].pkg_why);
         if (now_ms() < toast_until) draw_hints(NULL, NULL, NULL, NULL, NULL, NULL, NULL);
         else gfx_text_fit(F_SMALL, 6, SCR_H - 4, m, SCR_W - 12, C_MUTED);
@@ -168,7 +168,7 @@ void draw_uninst(void)
     draw_app_icon(a, un_app, px + 10, py + 9, 25);
     gfx_text_fit(F_BOLD, px + 44, py + 20, "Uninstall?", pw - 54, C_TEXT);
     gfx_text_fit(F_SMALL, px + 44, py + 33, a->name, pw - 54, C_TEXT);
-    char l[160];
+    char l[192];
     if (un_pi.size_kb >= 1024) snprintf(l, sizeof l, "Package %s %s · %.1f MB", un_pi.name, un_pi.version, un_pi.size_kb / 1024.0);
     else snprintf(l, sizeof l, "Package %s %s · %ld KB", un_pi.name, un_pi.version, un_pi.size_kb);
     gfx_text_fit(F_SMALL, px + 10, py + 52, l, pw - 20, C_MUTED);
@@ -352,12 +352,10 @@ void key_uninst(int code, int repeat)
     // password entry
     if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_OK) { if (!repeat && un_pw[0]) uninst_run(un_pw); return; }
     if (code == KEY_BACKSPACE) { size_t n = strlen(un_pw); if (n) un_pw[n - 1] = 0; return; }
-    const char *c = key_char(code);
-    if (c && strlen(un_pw) + 1 < sizeof un_pw) {
-        char ch = c[0];
-        if (g_shift && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+    int ch = key_char_shift(code, g_shift);
+    if (ch && strlen(un_pw) + 1 < sizeof un_pw) {
         size_t n = strlen(un_pw);
-        un_pw[n] = ch; un_pw[n + 1] = 0;
+        un_pw[n] = (char)ch; un_pw[n + 1] = 0;
         un_err[0] = 0;
     }
 }

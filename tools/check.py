@@ -50,6 +50,14 @@ class Run:
             if n.startswith("sleep:"):
                 time.sleep(float(n[6:]))
                 continue
+            if n.startswith("shift+"):
+                k = n[6:]
+                self.sim.event(K["shift"], 1)
+                time.sleep(0.02)
+                self.sim.key(K[k], 0.0)
+                self.sim.event(K["shift"], 0)
+                time.sleep(0.05)
+                continue
             name, _, hold = n.partition(":")
             self.sim.key(K[name], float(hold) if hold else 0.0)
             if pause:
@@ -166,6 +174,125 @@ def flow_bluetooth(binary):
         r.close()
 
 
+def flow_quick_controls(binary):
+    r = Run(binary)
+    try:
+        r.keys("d")
+        check("D opens Quick controls", r.state().get("mode") == "quick", r.state())
+        r.keys("4", "sleep:0.5", "right", "sleep:0.5", "ok", "sleep:0.3")   # 5 V EXT → Yes
+        v = open(os.path.join(r.tmp, "sysroot", "sys", "class", "leds", "ext_5v_out", "brightness")).read().strip()
+        check("Quick controls toggles 5 V EXT", v == "1", v)
+        r.keys("6", "sleep:0.3")   # Sound mute toggle
+        check("Quick controls toggles mute", "wpctl set-mute" in r.text("calls.log"))
+        r.keys("8", "sleep:0.2", "esc", "esc")
+        check("ESC leaves Quick controls", r.state().get("mode") == "grid", r.state())
+    finally:
+        r.close()
+
+
+def flow_device_keys_and_reload(binary):
+    r = Run(binary)
+    try:
+        r.keys("blup")
+        bl = open(os.path.join(r.tmp, "backlight")).read().strip()
+        check("brightness key updates backlight in grid", bl == "70", bl)
+        r.keys("tab:3.5")
+        check("locked before volume test", r.state().get("locked") == "1", r.state())
+        r.keys("volup")
+        check("volume key works while locked without unlocking",
+              r.state().get("locked") == "1" and "wpctl set-volume" in r.text("calls.log"), r.state())
+        r.keys("tab", "ok")
+        check("TAB then OK unlocks", r.state().get("locked") == "0", r.state())
+
+        # Start a demo app that stays running for ~1.5 s; test device key during app + hot-reload after it exits
+        slow = os.path.join(r.tmp, "root", "applications", "files.desktop")
+        with open(slow, "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Files\nComment=Slow\nCategories=Utility;\nExec=sleep 1.5\n")
+        # Trigger reload by starting another quick app first, or start Files directly (already loaded, update exec via shell)
+        # Re-open fresh launcher with slow app so its Exec=sleep 1.5 is loaded cleanly
+    finally:
+        r.close()
+
+    r2 = Run(binary)
+    try:
+        # Replace files.desktop with a 1.5 s app before starting a fresh run
+        r2.close()
+        r2 = None
+        tmp = tempfile.mkdtemp(prefix="launcher-appkey-")
+        try:
+            root, home = os.path.join(tmp, "root"), os.path.join(tmp, "home")
+            sim_mod.make_demo_root(root)
+            with open(os.path.join(root, "applications", "slow-test.desktop"), "w") as f:
+                f.write("[Desktop Entry]\nType=Application\nName=SlowTest\nCategories=Utility;\nExec=sleep 1.6\n")
+            os.makedirs(os.path.join(home, ".config", "cardputerzero-launcher"))
+            sim = sim_mod.Sim()
+            sim.start(binary, root, home, 76, tmp)
+            try:
+                # Search and start SlowTest
+                for ch in ("space", "s", "l", "o", "w", "ok"):
+                    sim.key(K[ch], 0.0)
+                end = time.time() + 3
+                while time.time() < end and sim.state().get("app") != "slow-test":
+                    time.sleep(0.05)
+                running = sim.state().get("app") == "slow-test"
+                check("SlowTest app runs", running, sim.state())
+                # While app runs: press brightness up AND drop a brand new .desktop file for hot-reload
+                sim.key(K["blup"], 0.0)
+                with open(os.path.join(root, "applications", "fresh-app.desktop"), "w") as f:
+                    f.write("[Desktop Entry]\nType=Application\nName=FreshApp\nCategories=Utility;\nExec=/bin/true\n")
+                end = time.time() + 4
+                while time.time() < end and sim.state().get("app") != "-":
+                    time.sleep(0.1)
+                sim.wait_stable(1.0)
+                bl = open(os.path.join(tmp, "backlight")).read().strip()
+                check("brightness key works while an app runs", bl == "70", bl)
+                # Verify hot-reload: search for FreshApp without restarting the launcher
+                for ch in ("space", "f", "r", "e", "s", "h"):
+                    sim.key(K[ch], 0.0)
+                sim.wait_stable(1.0)
+                sim.key(K["ok"], 0.0)
+                sim.wait_stable(1.0)
+                cfg_txt = open(os.path.join(home, ".config", "cardputerzero-launcher", "config.json")).read()
+                check("app hot-reload picks up newly installed apps", '"fresh-app"' in cfg_txt, cfg_txt[-200:])
+            finally:
+                sim.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    finally:
+        if r2:
+            r2.close()
+
+
+def flow_sound_tz_shift(binary):
+    # Test PipeWire sink switch, Time zone picker, and Shift+symbol text input
+    tmp = tempfile.mkdtemp(prefix="launcher-nm-")
+    nm_stub = os.path.join(tmp, "nmcli")
+    nm_log = os.path.join(tmp, "nm.log")
+    with open(nm_stub, "w") as f:
+        f.write('#!/bin/sh\necho "$*" >> %s\nexit 0\n' % nm_log)
+    os.chmod(nm_stub, 0o755)
+    r = Run(binary, env={"LAUNCHER_NMCLI": nm_stub})
+    try:
+        # Settings → Sound → Output (row 2) → switch sink
+        r.keys("p", "x", "ok", "x", "x", "right", "sleep:0.3")
+        check("Sound Output switches PipeWire sink", "wpctl set-default 57" in r.text("calls.log"), r.text("calls.log")[-200:])
+        # Settings → System → Time zone → Europe/Berlin → sudo
+        r.keys("esc", *["x"] * 5, "ok", "x", "x", "ok")
+        check("Settings → System → Time zone opens", r.state().get("page") == "Time_zone", r.state())
+        r.keys("x", "ok", "sleep:0.5", "right", "sleep:0.5", "ok", "sleep:0.5")
+        r.keys("p", "w", "ok", "sleep:0.5")
+        check("Time zone runs timedatectl set-timezone", "set-timezone Europe/Berlin" in r.text("calls.log"), r.text("calls.log")[-250:])
+        r.keys("esc", "esc", "esc")
+        # Settings → Network → Hidden network: test Shift+1 (!), Shift+2 (@), equal (=), Shift+equal (+)
+        r.keys("f", "f", "f", "f", "ok", *["x"] * 4, "ok")
+        r.keys("a", "shift+1", "shift+2", "equal", "shift+equal", "ok", "ok", "sleep:0.5")
+        nm_txt = open(nm_log).read() if os.path.exists(nm_log) else ""
+        check("Shift and symbols work in text fields", "a!@=+" in nm_txt, nm_txt[-200:])
+    finally:
+        r.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--bin", default=os.path.join(HERE, "..", "build", "cardputerzero-launcher"))
@@ -177,7 +304,8 @@ def main():
         if not os.access(b, os.X_OK):
             ap.error("%s not found, run make first" % b)
     static_checks(binary)
-    for flow in (flow_settings_sudo, flow_lock_mode, flow_battery, flow_broken_config, flow_bluetooth):
+    for flow in (flow_settings_sudo, flow_lock_mode, flow_battery, flow_broken_config, flow_bluetooth,
+                 flow_quick_controls, flow_device_keys_and_reload, flow_sound_tz_shift):
         try:
             flow(flows_bin)
         except RuntimeError as e:   # the launcher died: a sanitizer report is in its log

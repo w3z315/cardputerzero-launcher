@@ -109,6 +109,7 @@ extern cfg_t g_cfg;
 extern const char *g_root;    // /usr/share/APPLaunch or $LAUNCHER_ROOT
 
 void apps_load(void);
+int apps_reload_if_changed(void);
 int app_find(const char *id);
 void app_icons(app_t *a);
 enum { CFG_OK, CFG_FIRST, CFG_BROKEN };
@@ -137,10 +138,13 @@ int bl_write(int pct);
 int bl_pwm_read(int *l, int *h);
 int bl_pwm_dark(void);           // backlight PWM running at 0 %: really dark (0 = done)
 int bl_pwm_matches(int pct);
+typedef struct { int id; char name[64]; int active; } audio_sink_t;
 int vol_change(int delta, int *muted);   // returns the new volume in percent or -1
 int vol_toggle_mute(int *muted);
 int vol_set(int pct);
 int vol_get(int *muted);
+int vol_sinks(audio_sink_t *out, int max);
+int vol_set_sink(int id);
 int png_save_rgb565(const char *path, const uint16_t *px, int w, int h);
 int screenshot_save(const uint16_t *px, char *out, size_t cap);
 

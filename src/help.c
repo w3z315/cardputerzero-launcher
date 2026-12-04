@@ -10,7 +10,7 @@ void draw_help(void)
     static const char *const rows[HELP_PAGES][8][2] = {
         {{"F/X/Z/C", "Move selection (or arrows)"}, {"1–0", "Start tile on this page"},
          {"OK", "Start · empty slot: assign"}, {"Space", "Open search"}, {"Q/E · S · P", "Tab · sort · settings"},
-         {"TAB", "App menu"}, {"ESC", "Go to ★, slot 1"}, {"⌫", "Select last started app"}},
+         {"D · TAB", "Quick controls · app menu"}, {"ESC", "Go to ★, slot 1"}, {"⌫", "Select last started app"}},
         {{"type", "Filter results"}, {"fn+F/X", "Choose hit"}, {"fn+L/M", "Jump three hits"},
          {"OK", "Start hit"}, {"TAB", "App menu for the hit"}, {"⌫", "Delete character"},
          {"ESC", "back"}, {"1–0", "Menu: slot after “Put on slot”"}},

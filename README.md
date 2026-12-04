@@ -52,8 +52,8 @@ The CardputerZero ships with APPLaunch. This launcher reads the same app list, s
 | Uninstall an app | App Store | App menu → Uninstall (asks for your sudo password) |
 | Lock | Locks after 30–60 s idle; any key, then TAB, then Enter | Dims first, then locks or only turns the display off (your choice); TAB, then Enter unlocks; hold TAB 3 s to lock now |
 | Lock screen and look | APPLaunch's lock picture | Its picture or your own PNGs; grid background and accent colour can follow the picture; optional lock sounds |
-| Settings | Inside the launcher | Own settings for display & lock, sound, Wi-Fi & Ethernet, look, apps and device info; **fn+H** shows a three-page key help |
-| ADB, updates, EXT port power, built-in CLI/SSH pages | Inside the launcher | Not built in; the **Old launcher** tile opens APPLaunch for these |
+| Settings | Inside the launcher | Own settings for display & lock, sound (including audio output), Wi-Fi, Ethernet & Bluetooth, look, apps, system (updates, date/time/timezone, 5 V EXT/Grove, ADB, restart/power off), licences and device info; **D** opens Quick controls, **fn+H** shows key help |
+| Built-in CLI/SSH pages | Inside the launcher | Not built in; the **Old launcher** option in Settings opens APPLaunch if needed |
 | Apps with `Terminal=true` | Supported | Not yet |
 | Made with | C++ and LVGL | C, direct framebuffer drawing, no libraries |
 
@@ -162,6 +162,7 @@ In the grid:
 | Space | Search |
 | Q / E | Previous / next tab |
 | S | Sort order: A–Z, most used, recently used |
+| D | Quick controls: Wi-Fi, Bluetooth, flight mode, 5 V EXT/Grove, mute, lock, power |
 | P | Settings |
 | TAB | App menu: pin to a slot, category, hide, info, sort order, uninstall |
 | TAB held 3 s | Lock (TAB, then Enter unlocks) |
@@ -210,8 +211,7 @@ journalctl --user -u cardputerzero-launcher -b --no-pager | tail -50
 
 ## Known limits
 
-- Apps with `Terminal=true` do not start yet.
-- ADB, system updates and EXT port power are only in the stock settings (Old launcher tile).
+- Apps with `Terminal=true` do not start yet (they are marked `>_` and can be started via APPLaunch).
 - Uninstalling an app from the menu runs `sudo dpkg -r` and may ask for your sudo password.
 - Tested on one CardputerZero. Use at your own risk, and see [Switch back](#switch-back-to-the-stock-launcher) if anything goes wrong.
 

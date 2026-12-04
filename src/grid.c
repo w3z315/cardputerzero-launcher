@@ -381,6 +381,7 @@ void key_grid(int code)
         break;
     }
     case KEY_SPACE: open_search(-1); break;
+    case KEY_D: open_quick(); break;
     case KEY_P: open_settings(P_MAIN); break;
     case KEY_S: {   // sort order of Alle and the categories; ★ keeps its slots, so S there opens Alle
         snprintf(g_cfg.sort, sizeof g_cfg.sort, "%s", SORT_KEY[(sort_mode() + 1) % 3]);
