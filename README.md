@@ -10,6 +10,8 @@ It is a single C program with no dependencies beyond libc and libm. It draws str
 
 This is a community project, not affiliated with M5Stack.
 
+![M5Stack CardputerZero showing the CardputerZero Launcher](screenshots/hero.jpg)
+
 | Favourites | All apps | Search |
 |---|---|---|
 | ![Favourites tab: ten tiles with number keys](screenshots/favourites.png) | ![All apps, sorted A to Z](screenshots/all.png) | ![Search results while typing](screenshots/search.png) |
@@ -83,7 +85,7 @@ Run this on the device as your normal user, **not** with sudo:
 sh /usr/share/cardputerzero-launcher/launcher-switch.sh install
 ```
 
-This saves the current state to `~/launcher-backup-<date>/`, disables `APPLaunch.service` and enables `cardputerzero-launcher.service`. The stock launcher stays installed and remains reachable through the **Old launcher** tile in the System tab. Check the state at any time with:
+This saves the current state to `~/launcher-backup-<date>/`, disables `APPLaunch.service` and enables `cardputerzero-launcher.service`. The stock launcher stays installed and remains reachable through **Settings → More → Open old launcher** (or you can unhide the **Old launcher** tile under **Settings → Apps → Visibility**). Check the state at any time with:
 
 ```sh
 sh /usr/share/cardputerzero-launcher/launcher-switch.sh status
@@ -172,7 +174,7 @@ In the grid:
 
 In search: type to filter, fn+F / fn+X to choose a hit, fn+L / fn+M to jump three hits, OK to start, TAB for the hit's app menu, ESC to close.
 
-Everywhere, also while an app is running:
+Everywhere (also while an app is running, and brightness/audio on the lock screen):
 
 | Key | Action |
 |---|---|
@@ -231,10 +233,11 @@ make deb
 
 The version comes from `src/main.c`; `./build.sh 0.6.0` or `make deb VERSION=0.6.0` override it.
 
-`make` alone builds a binary for the machine you are on. On a Linux PC you can run that binary in a simulator and take screenshots without a device:
+`make` alone builds a binary for the machine you are on. On a Linux PC you can run checks and take screenshots in the simulator without a device:
 
 ```sh
 make
+make check
 tools/screenshot.py home.png space m u search.png
 ```
 

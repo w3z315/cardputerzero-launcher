@@ -4,28 +4,29 @@ This file is for Claude Code, Codex, Copilot, Cursor and other agents working on
 
 ## The project in one paragraph
 
-An app launcher for the M5Stack CardputerZero, a handheld Linux computer with a 320 × 170 RGB565 display and a 46-key keyboard. Plain C (gnu11), no dependencies beyond libc/libm, draws directly into the framebuffer, reads the keyboard through evdev. Apps come from `/usr/share/APPLaunch/applications/*.desktop`, shared with the stock launcher (APPLaunch). Settings live in `~/.config/cardputerzero-launcher/config.json`.
+An app launcher and device-control shell for the M5Stack CardputerZero, a handheld Linux computer with a 320 × 170 RGB565 display and a 46-key keyboard. Plain C (gnu11), no dependencies beyond libc/libm (plus `libsystemd.so.0` loaded via `dlopen` for Bluetooth), draws directly into the framebuffer, reads the keyboard through evdev. Apps come from `/usr/share/APPLaunch/applications/*.desktop`, shared with the stock launcher (APPLaunch). Settings live in `~/.config/cardputerzero-launcher/config.json`.
 
 ## Commands
 
 ```sh
-make                                    # host build: build/cardputerzero-launcher
+make                                    # host build: build/cardputerzero-launcher (must build with 0 warnings)
 python3 tools/check_chars.py            # UI strings only use baked glyphs
 make check                              # font, layout and hint checks + scripted flows under ASan/UBSan
-make fuzz                               # config and .desktop parsers, about a minute
+python3 tools/check.py --bin build/cardputerzero-launcher  # fallback when host lacks libasan (CI runs full ASan)
+make fuzz                               # config and .desktop parsers under ASan/UBSan, about a minute
 tools/screenshot.py out.png [keys…]     # render a screen in the simulator
-tools/screen-tour.sh DIR [binary]       # the standard ~20 screens
+tools/screen-tour.sh DIR [binary]       # the standard ~40 screens
 ./build.sh [version]                    # arm64 .deb via Docker/Podman (version from src/main.c)
 make cross                              # arm64 binary only, with aarch64-linux-gnu-gcc
 ```
 
-All of these run on a Linux PC without a device (the sanitizer builds need `libasan`/`libubsan`, part of gcc on Debian and Ubuntu). Run `make check` before you say you are done; add a flow to `tools/check.py` when you add behaviour that a script can observe (state file, log, stub calls).
+All of these run on a Linux PC without a device (the sanitizer builds need `libasan`/`libubsan`, part of gcc on Debian and Ubuntu; CI builds with `-Werror` and runs `make check`, `make fuzz`, `shellcheck`, the screen tour and the arm64 `.deb` check). Run `make check` (or `tools/check.py` if local `libasan` is missing) before you say you are done; add a flow to `tools/check.py` when you add behaviour that a script can observe (state file, log, stub calls).
 
 ## Screenshots: the one firm rule
 
 **If your change can alter what is on the screen, render the affected screens before and after, look at the images yourself, and put them in the pull request.**
 
-- Render with `tools/screenshot.py` (see `--help`; steps are key names, `key:seconds` holds, `name.png` saves). Build `main` in a worktree for the "before" images (`--bin`).
+- Render with `tools/screenshot.py` (see `--help`; steps are key names including `blup`/`bldown`/`volup`/`voldown`/`mute`/`print`, `key:seconds` holds, `sleep:seconds`, `name.png` saves). Build `main` in a worktree for the "before" images (`--bin`).
 - Actually open and inspect the PNGs. Text cut off, overlapping, unreadable or missing from the hint bar counts as a bug, even if the code compiles and the checks pass. Don't describe a screen you haven't looked at.
 - New screens or states: add a line to `tools/screen-tour.sh` so CI covers them.
 - Attaching images: if you can't upload images to the pull request yourself, save them under a path outside the repository, tell your human where they are, and leave the table in the PR description for them to fill. Don't commit screenshots to the repository unless you are updating the README's `screenshots/` on purpose.
@@ -33,15 +34,19 @@ All of these run on a Linux PC without a device (the sanitizer builds need `liba
 ## Conventions worth knowing
 
 - Every `src/*.c` file is its own compilation unit, listed in `SRC` in the Makefile. State and functions shared between the screens are declared in `src/ui.h`, those of the settings units in `src/settings.h`; anything used in one file only stays `static`.
+- **Screen stack:** `src/main.c` manages a stack of screens (`S_GRID`, `S_SEARCH`, `S_MENU`, `S_HELP`, `S_UNINST`, `S_SETTINGS`, `S_QUICK`) via `screen_push()`, `screen_pop()`, `screen_reset()`, `screen_id()`, `screen_under()` and `screen_top()`. The grid always sits at the bottom; `ESC` pops exactly one screen (or closes a dialog/sub-page). Do not reintroduce ad-hoc return-mode globals.
+- **Standalone fuzzer link:** `make fuzz` compiles and links `src/apps.c` together with `tools/fuzz/fuzz.c` alone (without `main.c` or any UI unit). Keep `src/apps.c` free of dependencies on `ui.h` or `settings.h`.
 - `src/font_data.h` is generated by `tools/gen_font.py`. Never edit it by hand. A new non-Latin-1 character in a UI string needs adding to `CHARS` and regenerating; `check_chars.py` tells you.
 - Every key that does something on a screen appears in its hint bar or on the key help (fn+H). ESC goes exactly one step back. `--hint-check` covers a lot of this; keep it passing and extend it when you add a screen.
-- On the device, fn+F/X/Z/C arrive as arrow keys and plain F/X/Z/C as letters. The grid accepts both; search and text fields only the arrows.
+- On the device, fn+F/X/Z/C arrive as arrow keys and plain F/X/Z/C as letters. The grid and quick controls accept both; search and text fields only the arrows. Text fields (passwords, SSID, Bluetooth name/PIN) must use `key_char_shift(code, g_shift)` so shifted digits and M5 Sym punctuation work.
+- Global device keys (`fn+U/I` brightness, `fn+A/S/D` audio mute/volume, `fn+J` screenshot) must keep working in the launcher, on the lock screen and while an app is running (`src/launch.c`).
 - Colours and their contrast notes are in `launcher.h`. Reuse them rather than inventing new ones; keep text ≥ 4.5:1 and lines ≥ 3:1.
-- Smallest font is `F_TAB` (10 px). Don't go smaller; shorten text instead.
+- Smallest font is `F_TAB` / `F_COND10` (10 px). Don't go smaller; shorten text instead.
 - Keep the zero-dependency rule. No LVGL, SDL, GLib, JSON libraries or new build systems. Ask in an issue before vendoring anything.
-- Match the surrounding style: compact, four spaces, `snprintf` into fixed buffers, comments that say why.
+- Match the surrounding style: compact, four spaces, `snprintf` into fixed buffers, comments that say why, zero compiler warnings (`make CFLAGS="-O2 -g -Werror"`).
+- Run external commands via `run_cmd()` (`execv`, no shell) rather than `popen()`/`system()`. Never pass passwords on a command line (use stdin for `sudo -S` or a `0600` temp file in `$XDG_RUNTIME_DIR` that is unlinked immediately).
 - APPLaunch's config (`~/.config/cardputerzero/config.json`) is read, never written.
-- Test hooks are environment variables: `LAUNCHER_FB`, `LAUNCHER_KBD`, `LAUNCHER_ROOT`, `LAUNCHER_BACKLIGHT`, `LAUNCHER_SIM_BATTERY`, `LAUNCHER_NMCLI`, `LAUNCHER_SUDO`, `LAUNCHER_DPKG_QUERY`, `LAUNCHER_CLOCK_SCALE`, `LAUNCHER_DUMP_VIEW`, `LAUNCHER_DUMP_WALL`, `LAUNCHER_FAKEBIN` (directory with stand-ins for `systemctl` and `timedatectl`), `LAUNCHER_SYSROOT` (prefix for `/sys` paths), `LAUNCHER_BATT_MS` (battery read interval), `LAUNCHER_BT_BUS=session` (BlueZ on the session bus, where `tools/fake_bluez.py` runs). Prefer extending these over adding flags. The running launcher writes its state to `$XDG_RUNTIME_DIR/cardputerzero-launcher.status` (`app= mode= page= locked= screen= dialog= crit=`): check it before a script sends keys to a real device, so keys never land in an app.
+- Test hooks are environment variables: `LAUNCHER_FB`, `LAUNCHER_KBD`, `LAUNCHER_ROOT`, `LAUNCHER_BACKLIGHT`, `LAUNCHER_SIM_BATTERY`, `LAUNCHER_NMCLI`, `LAUNCHER_WPCTL`, `LAUNCHER_SUDO`, `LAUNCHER_DPKG_QUERY`, `LAUNCHER_CLOCK_SCALE`, `LAUNCHER_DUMP_VIEW`, `LAUNCHER_DUMP_WALL`, `LAUNCHER_FAKEBIN` (directory with stand-ins for `systemctl`, `timedatectl`, `curl`, `rfkill`), `LAUNCHER_SYSROOT` (prefix for `/sys`, `/var`, `/usr/libexec`, `/adb_keys`), `LAUNCHER_BATT_MS` (battery read interval), `LAUNCHER_BT_BUS=session` (BlueZ on the session bus, where `tools/fake_bluez.py` runs). Prefer extending these over adding flags. The running launcher writes its state to `$XDG_RUNTIME_DIR/cardputerzero-launcher.status` (`app= mode= page= locked= screen= dialog= crit=`): check it before a script sends keys to a real device, so keys never land in an app.
 
 ## Be careful with
 

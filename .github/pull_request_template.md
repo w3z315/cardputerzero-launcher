@@ -24,9 +24,10 @@ CI also renders a fixed tour of screens and lists those that changed in the job 
 
 <!-- What you ran, and where. Be explicit about what was NOT tested. -->
 
-- [ ] `make` builds without new warnings
+- [ ] `make CFLAGS="-O2 -g -Werror"` builds with zero warnings
 - [ ] `python3 tools/check_chars.py` passes (needed when UI text changed)
-- [ ] `--layout-check` and `--hint-check` report no problems (CI runs both)
+- [ ] `make check` passes (`--layout-check`, `--hint-check` and scripted flows under ASan/UBSan; or `python3 tools/check.py` if local `libasan` is unavailable)
+- [ ] `make fuzz` passes (if parser or config code changed)
 - [ ] Tried on a real CardputerZero (say which build/OS image), or: not tested on a device
 
 ## Notes

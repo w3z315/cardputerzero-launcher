@@ -27,25 +27,26 @@ To build the arm64 package you need Docker or Podman (`./build.sh`), or a Cardpu
 
 | File | What it does |
 |---|---|
-| `src/main.c` | Main loop, `render()` and key dispatch between the screens, the status file, the version |
-| `src/ui.h` | Shared state and functions of the screen units below |
-| `src/fb.c` | Framebuffer and keyboard devices, key codes to characters |
+| `src/main.c` | Main loop, screen stack (`S_GRID`..`S_QUICK`), `render()`, global device keys, status file, version |
+| `src/ui.h` | Shared state, screen stack API and functions of the screen units below |
+| `src/fb.c` | Framebuffer and keyboard devices, full Shift/Sym character mapping |
 | `src/display.c` | Battery, dimming and display off, lock screen, empty-battery countdown |
-| `src/draw.c` | Header, hint bar and toast, app icons and other shared drawing |
+| `src/draw.c` | Header (tabs, clock, battery, status badges), hint bar, toast, OSD overlay, shared drawing |
 | `src/grid.c` | Tabs, sort orders, the tile grid and its keys, favourite slots |
-| `src/search.c` | Search |
+| `src/search.c` | Search (apps, settings and quick controls) |
 | `src/menu.c` | App menu and the uninstall dialog |
 | `src/help.c` | Key help (fn+H) |
-| `src/launch.c` | Starting apps, ESC held to end them |
+| `src/quick.c` | Quick controls overlay (`D` in grid: Wi-Fi, Bluetooth, flight mode, 5 V, mute, lock, power) |
+| `src/launch.c` | Starting apps, ESC held to end them, global device keys + OSD strip while an app runs |
 | `src/checks.c` | `--layout-check` and `--hint-check` |
 | `src/settings.c` | The settings screens; `src/settings.h` is shared by the settings units |
 | `src/net.c` | Wi-Fi and Ethernet through `nmcli` |
 | `src/bt.c` | Bluetooth through BlueZ over D-Bus (`libsystemd.so.0` loaded at run time) |
-| `src/system.c` | Settings → System: updates, date and time, 5 V outputs, restart, power off |
-| `src/apps.c` | `.desktop` parsing, categories, sorting, search, the config file |
+| `src/system.c` | Settings → System: updates (apps + launcher), date/time/timezone, 5 V outputs, ADB, restart, power off |
+| `src/apps.c` | `.desktop` parsing, hot-reload, categories, sorting, search, the config file (also linked standalone by `make fuzz`) |
 | `src/gfx.c` | Drawing: rectangles, rounded corners, text, icons |
 | `src/wall.c` | Background and lock pictures, accent colour |
-| `src/sys.c` | Backlight, volume, screenshots, battery and other device details |
+| `src/sys.c` | Backlight (including I2C PWM 0 %), volume & PipeWire sinks (`wpctl`), PNG screenshots |
 | `src/pkg.c` | Package lookups and uninstall through `dpkg` |
 | `src/launcher.h` | Shared declarations, screen size, colours |
 | `src/font_data.h` | **Generated** glyph bitmaps, see [Fonts](#fonts) |
@@ -79,18 +80,18 @@ The launcher has a consistent feel. Please keep it:
 Run these before you push. CI runs them too.
 
 ```sh
-make                # must build; please don't add warnings
-make check          # font check, --layout-check, --hint-check and scripted flows (tools/check.py)
-make fuzz           # mutation fuzzer for config.json and .desktop parsing (FUZZ_ROUNDS=… to change)
+make CFLAGS="-O2 -g -Werror"   # must build with zero warnings (CI enforces -Werror)
+make check                     # font check, --layout-check, --hint-check and scripted flows (tools/check.py)
+make fuzz                      # mutation fuzzer for config.json and .desktop parsing (FUZZ_ROUNDS=… to change)
 ```
 
-`make check` builds a second binary with AddressSanitizer and UndefinedBehaviorSanitizer (`build/asan/`) and runs the flows in `tools/check.py` with it: each starts the launcher in the simulator, presses keys and checks the state file (`$XDG_RUNTIME_DIR/cardputerzero-launcher.status`), the launcher's log and the calls the stubbed commands received. A new feature that changes state or calls a command should get a flow there. The Bluetooth flows need `python3-dbus`, `python3-gi` and `dbus-daemon`; without them they are skipped.
+`make check` builds a second binary with AddressSanitizer and UndefinedBehaviorSanitizer (`build/asan/`) and runs the flows in `tools/check.py` with it: each starts the launcher in the simulator, presses keys and checks the state file (`$XDG_RUNTIME_DIR/cardputerzero-launcher.status`), the launcher's log and the calls the stubbed commands received. If your host lacks `libasan`, run `python3 tools/check.py --bin build/cardputerzero-launcher` locally and let CI run the sanitizer build. A new feature that changes state or calls a command should get a flow there. The Bluetooth flows need `python3-dbus`, `python3-gi` and `dbus-daemon`; without them they are skipped.
 
 ## Screenshots
 
 ### Make them on a PC
 
-`tools/screenshot.py` runs your build in simulator mode (framebuffer in a file, keyboard through a FIFO), presses keys and saves PNGs. It uses a set of demo apps and a fresh config in a temporary home directory, stubs out `nmcli`, `sudo` and `dpkg-query`, and changes nothing on your PC.
+`tools/screenshot.py` runs your build in simulator mode (framebuffer in a file, keyboard through a FIFO), presses keys and saves PNGs. It uses a set of demo apps and a fresh config in a temporary home directory, stubs out `nmcli`, `wpctl`, `sudo`, `dpkg-query`, `systemctl`, `timedatectl` and `curl`, and changes nothing on your PC.
 
 ```sh
 make
@@ -102,7 +103,7 @@ tools/screenshot.py p ok after-display.png       # Settings → Display & lock
 tools/screenshot.py tab:3.5 after-lock.png       # hold TAB to lock
 ```
 
-Steps are key names (`a`–`z`, `0`–`9`, `up down left right`, `ok esc tab space bksp pgup pgdn help`), `key:seconds` to hold a key, `sleep:seconds`, and any `name.png` to save the screen at that point. `--scale 1` gives the native 320 × 170, the default 3 matches the README. `--root` points at a copy of a device's `/usr/share/APPLaunch` for real icons; `tools/screenshot.py --help` lists the rest.
+Steps are key names (`a`–`z`, `0`–`9`, `up down left right`, `ok esc tab space bksp pgup pgdn help shift minus equal dot slash blup bldown volup voldown mute print`), `key:seconds` to hold a key, `sleep:seconds`, and any `name.png` to save the screen at that point. `--scale 1` gives the native 320 × 170, the default 3 matches the README. `--root` points at a copy of a device's `/usr/share/APPLaunch` for real icons; `tools/screenshot.py --help` lists the rest.
 
 For **before** images, build the main branch next to your branch:
 
@@ -112,7 +113,7 @@ tools/screenshot.py --bin ../launcher-main/build/cardputerzero-launcher e before
 tools/screenshot.py e after.png
 ```
 
-`tools/screen-tour.sh DIR` renders a fixed tour of about twenty screens. CI runs it for the base branch and for your pull request and lists every screen that changed in the job summary, with before | after images in the `screens` artifact. That is a safety net, not a replacement: put the screenshots that show your change into the pull request description.
+`tools/screen-tour.sh DIR` renders a fixed tour of about forty screens. CI runs it for the base branch and for your pull request and lists every screen that changed in the job summary, with before | after images in the `screens` artifact. That is a safety net, not a replacement: put the screenshots that show your change into the pull request description.
 
 ### On a device
 
