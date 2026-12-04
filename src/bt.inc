@@ -64,7 +64,7 @@ static int bt_load(void)
 
 // ---- state from ObjectManager.GetManagedObjects ----
 typedef struct { char path[96], addr[24], alias[64]; int has_name, paired, connected, trusted, rssi; } btdev_t;
-static struct { int ok, powered, discoverable, discovering, blocked; char path[64], alias[64], addr[24]; } bta;
+static struct { int ok, powered, discoverable, discovering, blocked; char path[96], alias[64], addr[24]; } bta;
 static btdev_t btd[40];
 static int btd_n, bt_named_only_default = 1;
 static char bt_busy_path[96];   // device with a running Connect/Pair
@@ -73,7 +73,7 @@ static int bt_named_only(void) { return g_cfg.bt_named_only < 0 ? bt_named_only_
 
 static int rfkill_bt_blocked(void)   // /sys/class/rfkill/*/type == bluetooth, soft or hard blocked
 {
-    char p[300], q[300], v[32];
+    char p[300], q[600], v[32];
     int blocked = 0;
     DIR *d = opendir(sys_path("/sys/class/rfkill", p, sizeof p));
     struct dirent *e;
