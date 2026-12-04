@@ -173,7 +173,7 @@ void lock_now(void)
     LOGS("locked, lock screen lit for %d s", lock_off_ms() / 1000);
     g_locked = 1;
     lock_armed = 0;
-    mode = M_GRID;   // menus, search and dialogs close
+    screen_reset();   // menus, search and dialogs close
     pick_slot = -1;
     play_sound("lock.mp3");
     display_on();   // from dimmed: back to the normal brightness for the lock picture

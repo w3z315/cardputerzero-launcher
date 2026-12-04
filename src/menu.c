@@ -6,7 +6,6 @@
 
 enum { MI_SLOT, MI_UNFAV, MI_CAT, MI_HIDE, MI_INFO, MI_UNINST, MI_SORT };
 int menu_sugg_slot = -1;   // menu opened on a suggested ★ slot
-int menu_from_search;
 static int menu_items[7], menu_n, menu_app = -1, menu_sel, menu_pick, menu_info;
 
 // Wrap s into at most maxlines lines of maxw px, breaking after '/', '-' or ' ' where possible;
@@ -213,19 +212,19 @@ void uninst_hints(void)
     else draw_hints(NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 }
 
-void open_menu(int app, int from_search)
+void open_menu(int app)   // on top of the grid or the search
 {
     if (app < 0) return;
-    menu_app = app; menu_sel = 0; menu_pick = menu_info = 0; menu_from_search = from_search; menu_sugg_slot = -1;
+    menu_app = app; menu_sel = 0; menu_pick = menu_info = 0; menu_sugg_slot = -1;
     app_t *a = &g_apps[app];   // quick checks now; dpkg-query (slow on the Pi Zero) only on demand
     if (!a->pkg_state && a->builtin) { a->pkg_state = -1; snprintf(a->pkg_why, sizeof a->pkg_why, a->builtin == 2 ? "Part of this launcher" : "Part of APPLaunch"); }
     build_menu();
-    mode = M_MENU;
+    screen_push(S_MENU);
 }
 
 static void close_menu(void)
 {
-    mode = menu_from_search ? M_SEARCH : M_GRID;
+    screen_pop();
     menu_pick = menu_info = 0;
     build_view();
 }
@@ -270,7 +269,7 @@ void key_menu(int code)
             show_toast(app_hidden(a) ? "Hidden · search still finds it" : "Visible again");
             int app = menu_app;
             close_menu();
-            if (mode == M_SEARCH) search_keep(app);
+            if (screen_id() == S_SEARCH) search_keep(app);
             break;
         }
         case MI_INFO: menu_info = 1; break;
@@ -289,7 +288,7 @@ void key_menu(int code)
                 un_app = menu_app; un_stage = U_CONFIRM; un_sel = 0; un_tries = 0;   // default: cancel
                 un_pw[0] = un_err[0] = 0;
                 un_opened = now_ms();
-                mode = M_UNINST;
+                screen_push(S_UNINST);
             } else show_toast("Cannot read package information");
             break;
         }
@@ -300,7 +299,7 @@ void key_menu(int code)
 static void uninst_close(void)
 {
     explicit_bzero(un_pw, sizeof un_pw);
-    mode = M_MENU;
+    screen_pop();
 }
 
 static void uninst_run(const char *pw)
@@ -311,7 +310,7 @@ static void uninst_run(const char *pw)
     int rc = pkg_remove(un_pi.name, pw, msg, sizeof msg);
     explicit_bzero(un_pw, sizeof un_pw);
     if (rc == 1 || rc == 2) {   // sudo wants the password (again)
-        if (rc == 2 && ++un_tries >= 3) { show_toast("Wrong password 3 times · cancelled"); mode = M_MENU; return; }
+        if (rc == 2 && ++un_tries >= 3) { show_toast("Wrong password 3 times · cancelled"); screen_pop(); return; }
         un_stage = U_PASSWORD;
         if (rc == 2) snprintf(un_err, sizeof un_err, "Wrong password, try again"); else un_err[0] = 0;
         return;
@@ -323,12 +322,13 @@ static void uninst_run(const char *pw)
         for (int i = 0; i < un_pi.ndesktops; i++) if (app_find(un_pi.desktops[i]) >= 0) app_forget(un_pi.desktops[i]);
         snprintf(m, sizeof m, "%s uninstalled", name);
         menu_app = -1;
-        mode = menu_from_search ? M_SEARCH : M_GRID;
+        screen_pop();   // the dialog and the menu of the app that is gone
+        screen_pop();
         build_view();
-        if (mode == M_SEARCH) run_search();
+        if (screen_id() == S_SEARCH) run_search();
     } else {
         snprintf(m, sizeof m, "Not uninstalled: %s", msg);
-        mode = M_MENU;
+        screen_pop();
     }
     show_toast(m);
 }

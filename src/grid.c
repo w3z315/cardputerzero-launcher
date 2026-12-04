@@ -175,7 +175,7 @@ static void tile_base(int x, int y, int sel)
 
 static void draw_tile(int pos, int x, int y)
 {
-    int a = view_at(pos), sel = mode == M_GRID && pos == tab_sel[tab];
+    int a = view_at(pos), sel = screen_id() == S_GRID && pos == tab_sel[tab];
     char digit[2] = {(char)('0' + (pos + 1) % 10), 0};
     int cx = x + TILE_W / 2;
     if (a == V_BEYOND) return;
@@ -405,8 +405,8 @@ void key_grid(int code)
     case KEY_E: switch_tab(1); break;
     case KEY_TAB: {
         int sl = tab_page[tab] * 10 + tab_sel[tab];
-        open_menu(selected_app(), 0);
-        if (mode == M_MENU && tab == TAB_FAV && sl < nview && view_sugg[sl]) menu_sugg_slot = sl;
+        open_menu(selected_app());
+        if (screen_id() == S_MENU && tab == TAB_FAV && sl < nview && view_sugg[sl]) menu_sugg_slot = sl;
         break;
     }
     case KEY_ESC:   // to ★; in ★ to slot 1

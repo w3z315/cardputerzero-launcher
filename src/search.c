@@ -99,9 +99,12 @@ void search_keep(int app)   // re-run the search, staying on the same app if it 
     if (hit_top > 0 && hit_top + 3 > nhits) hit_top = nhits > 3 ? nhits - 3 : 0;
 }
 
+// The search always sits right on the grid: opened from Settings → Favourites, it replaces the
+// settings, and leaving it returns to the grid.
 void open_search(int slot)
 {
-    mode = M_SEARCH;
+    screen_reset();
+    screen_push(S_SEARCH);
     pick_slot = slot;
     query[0] = 0;
     run_search();
@@ -110,7 +113,7 @@ void open_search(int slot)
 void key_search(int code, int repeat)
 {
     switch (code) {
-    case KEY_ESC: mode = M_GRID; pick_slot = -1; return;
+    case KEY_ESC: screen_pop(); pick_slot = -1; return;
     case KEY_UP: if (hit_sel > 0) hit_sel--; break;
     case KEY_DOWN: if (hit_sel + 1 < nhits) hit_sel++; break;
     case KEY_PAGEUP: hit_sel = hit_sel >= 3 ? hit_sel - 3 : 0; break;
@@ -121,7 +124,7 @@ void key_search(int code, int repeat)
         if (pick_slot >= 0) {   // filling an empty favourite slot
             int a = hits[hit_sel];
             assign_slot(a, pick_slot);
-            mode = M_GRID;
+            screen_pop();
             tab = TAB_FAV;
             build_view();
             tab_page[tab] = pick_slot / 10;
@@ -130,16 +133,16 @@ void key_search(int code, int repeat)
         } else {   // afterwards the grid shows the app that was started
             int a = hits[hit_sel];
             if (query[0]) pick_remember(query, g_apps[a].id);
-            mode = M_GRID;
+            screen_pop();
             select_app(a);
             launch(a);
         }
         return;
-    case KEY_TAB: if (nhits && hits[hit_sel] >= 0) open_menu(hits[hit_sel], 1); return;
+    case KEY_TAB: if (nhits && hits[hit_sel] >= 0) open_menu(hits[hit_sel]); return;
     case KEY_BACKSPACE: {
         size_t n = strlen(query);
         if (n) { query[n - 1] = 0; run_search(); }
-        else if (!repeat) { mode = M_GRID; pick_slot = -1; }   // leave only on a fresh press
+        else if (!repeat) { screen_pop(); pick_slot = -1; }   // leave only on a fresh press
         return;
     }
     default: {
