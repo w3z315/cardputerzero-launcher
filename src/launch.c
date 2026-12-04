@@ -18,8 +18,52 @@ static int group_alive(pid_t pg) { return kill(-pg, 0) == 0 || errno == EPERM; }
 static uint16_t s_under[4][SCR_W];
 static int s_bar_drawn;
 
+// Compact top-strip OSD while an app runs (brightness, volume, mute, screenshot).
+#define APP_OSD_H 16
+static uint16_t s_osd_under[APP_OSD_H][SCR_W];
+static int s_osd_drawn;
+static long long s_osd_until;
+
+static void app_osd_clear(void)
+{
+    if (!s_osd_drawn || fb_open()) return;
+    for (int y = 0; y < APP_OSD_H; y++) memcpy(fb_mem + (size_t)y * fb_line, s_osd_under[y], SCR_W * 2);
+    s_osd_drawn = 0;
+    s_osd_until = 0;
+    fb_close();
+}
+
+static void app_osd_show(const char *label, int pct, int muted)
+{
+    if (s_bar_drawn || fb_open()) return;
+    if (!s_osd_drawn)
+        for (int y = 0; y < APP_OSD_H; y++) memcpy(s_osd_under[y], fb_mem + (size_t)y * fb_line, SCR_W * 2);
+    gfx_rect(0, 0, SCR_W, APP_OSD_H, C_HEAD);
+    gfx_rect(0, APP_OSD_H - 1, SCR_W, 1, muted ? C_MUTED : C_ACCENT);
+    int tx = 6 + gfx_text(F_SMALL, 6, 12, label, C_TEXT) + 8;
+    if (pct >= 0) {
+        char v[16];
+        if (muted) snprintf(v, sizeof v, "muted");
+        else snprintf(v, sizeof v, "%d %%", pct);
+        int vw = gfx_text_w(F_TAB, v);
+        int rx = SCR_W - 6 - vw;
+        gfx_text(F_TAB, rx, 12, v, muted ? C_MUTED : C_ACCENT);
+        int bw = rx - tx - 8;
+        if (bw > 24) {
+            gfx_rrect(tx, 5, bw, 6, 3, C_PILL);
+            int fw = bw * (pct > 100 ? 100 : pct) / 100;
+            if (fw > 0) gfx_rrect(tx, 5, fw < 5 ? 5 : fw, 6, 3, muted ? C_MUTED : C_ACCENT);
+        }
+    }
+    for (int y = 0; y < APP_OSD_H; y++) memcpy(fb_mem + (size_t)y * fb_line, g_back[y], SCR_W * 2);
+    s_osd_drawn = 1;
+    s_osd_until = now_ms() + 1300;
+    fb_close();
+}
+
 static void esc_bar(double frac)
 {
+    app_osd_clear();
     if (fb_open()) return;
     if (!s_bar_drawn)
         for (int y = 0; y < 4; y++) memcpy(s_under[y], fb_mem + (size_t)y * fb_line, SCR_W * 2);
@@ -41,9 +85,50 @@ static void esc_bar_clear(void)
     fb_close();
 }
 
+static void app_device_key(int code)
+{
+    int muted = 0, v;
+    switch (code) {
+    case KEY_BRIGHTNESSUP: case KEY_BRIGHTNESSDOWN: {
+        int b = bl_read();
+        if (b < 0) { app_osd_show("Brightness unavailable", -1, 1); return; }
+        b = (b + 5) / 10 * 10 + (code == KEY_BRIGHTNESSUP ? 10 : -10);
+        if (b < 10) b = 10;
+        if (b > 100) b = 100;
+        bl_write(b);
+        g_cfg.brightness = b;
+        user_bl = b;
+        cfg_save();
+        app_osd_show("Brightness", b, 0);
+        return;
+    }
+    case KEY_VOLUMEUP: case KEY_VOLUMEDOWN:
+        v = vol_change(code == KEY_VOLUMEUP ? 10 : -10, &muted);
+        if (v < 0) app_osd_show("Volume unavailable", -1, 1);
+        else { g_audio_muted = muted; app_osd_show("Volume", v, muted); }
+        return;
+    case KEY_MUTE:
+        v = vol_toggle_mute(&muted);
+        if (v < 0) app_osd_show("Audio unavailable", -1, 1);
+        else { g_audio_muted = muted; app_osd_show("Sound", v, muted); }
+        return;
+    case KEY_SYSRQ: case KEY_PRINT: {
+        static uint16_t shot[SCR_H * SCR_W];
+        app_osd_clear();
+        if (fb_open()) { app_osd_show("Screenshot failed", -1, 1); return; }
+        for (int y = 0; y < SCR_H; y++) memcpy(&shot[y * SCR_W], fb_mem + (size_t)y * fb_line, SCR_W * 2);
+        fb_close();
+        char path[256];
+        if (screenshot_save(shot, path, sizeof path)) app_osd_show("Screenshot failed", -1, 1);
+        else app_osd_show("Screenshot saved", -1, 0);
+        return;
+    }
+    }
+}
+
 // Runs Exec like APPLaunch (/bin/sh -c, own process group) and blocks until the whole group is gone.
-// While the child runs the framebuffer belongs to it; the keyboard is only watched for ESC (no grab).
-// ESC held 1.5 s ends the app. A SIGTERM to us (APPLaunch after 3 s ESC, or systemd) ends the app too.
+// While the child runs the framebuffer belongs to it; the keyboard is watched (no grab) for ESC and
+// global device keys (brightness, volume, mute, screenshot). A SIGTERM to us ends the app too.
 static int run_app(app_t *a, int *esc_still_down)
 {
     fb_close();
@@ -66,6 +151,8 @@ static int run_app(app_t *a, int *esc_still_down)
     int status = 0, leader_done = 0, esc_down = 0, hint_checked = 0;
     long long t0 = now_ms(), term_at = 0, esc_since = 0, esc_term = 0, batt_kill = 0;
     s_bar_drawn = 0;
+    s_osd_drawn = 0;
+    s_osd_until = 0;
     for (;;) {
         int st;
         pid_t r;
@@ -73,12 +160,19 @@ static int run_app(app_t *a, int *esc_still_down)
             if (r == pid) { status = st; leader_done = 1; }
         if (leader_done && !group_alive(pid)) break;
         struct input_event ev;
-        while (kbd_fd >= 0 && read(kbd_fd, &ev, sizeof ev) == (ssize_t)sizeof ev)
-            if (ev.type == EV_KEY && ev.code == KEY_ESC) {
+        while (kbd_fd >= 0 && read(kbd_fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
+            if (ev.type != EV_KEY) continue;
+            if (ev.code == KEY_ESC) {
                 if (ev.value == 1) { esc_since = now_ms(); esc_down = 1; }
                 else if (ev.value == 0) { esc_since = 0; esc_down = 0; if (!esc_term) esc_bar_clear(); }
+            } else if (is_device_key(ev.code)) {
+                int rep_ok = ev.code == KEY_BRIGHTNESSUP || ev.code == KEY_BRIGHTNESSDOWN ||
+                             ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN;
+                if (ev.value == 1 || (ev.value == 2 && rep_ok)) app_device_key(ev.code);
             }
+        }
         long long t = now_ms();
+        if (s_osd_drawn && t >= s_osd_until) app_osd_clear();
         if (esc_since && !esc_term && t - esc_since >= 300) esc_bar((double)(t - esc_since) / ESC_HOLD_MS);
         if (esc_since && !esc_term && t - esc_since >= ESC_HOLD_MS) { esc_term = t; killpg(pid, SIGTERM); kill(pid, SIGTERM); }
         if (esc_term && t - esc_term >= 1000) { killpg(pid, SIGKILL); kill(pid, SIGKILL); }
@@ -188,4 +282,6 @@ void launch(int idx)
         else snprintf(m, sizeof m, "%s exited with code %d", a->name, rc);
         show_toast(m);
     }
+    if (apps_reload_if_changed()) build_view();
+    hdr_status_refresh();
 }

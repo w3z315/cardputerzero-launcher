@@ -38,7 +38,7 @@ static double g_tab_frac = -1;   // TAB hold progress 0..1 while shown, -1 other
 // "key=value …", rewritten when it changes. app= names a running app (keys would go to it).
 void write_status(const char *app)
 {
-    static const char *const MODE[] = {"grid", "search", "menu", "help", "uninst", "settings"};
+    static const char *const MODE[] = {"grid", "search", "menu", "help", "uninst", "settings", "quick"};
     static char last[256];
     char st[256], page[40] = "-";
     if (mode == M_SETTINGS) {
@@ -64,7 +64,12 @@ void render(long long now)
     write_status(NULL);
     if (crit_active) { render_crit(now); fb_present(); return; }
     if (mode == M_SETTINGS && st_preview == I_LOCKPIC) { render_lock(); fb_present(); return; }
-    if (g_locked) { render_lock(); fb_present(); return; }
+    if (g_locked) {
+        render_lock();
+        if (now < osd_until) draw_osd();
+        fb_present();
+        return;
+    }
     if (g_has_wall) wall_blit(); else gfx_clear(C_BG);
     draw_header();
     if (mode == M_HELP) {
@@ -89,6 +94,10 @@ void render(long long now)
         draw_menu();
         menu_hints();
     }
+    if (mode == M_QUICK) {
+        draw_quick();
+        quick_hints();
+    }
     if (g_tab_frac >= 0) {   // TAB is being held: say what it will do, and how far
         const char *what = !strcmp(g_cfg.lock, "off") ? "Hold TAB: display off" : "Hold TAB to lock";
         gfx_rect(0, SCR_H - HINT_H, SCR_W, HINT_H, C_HEAD);
@@ -102,6 +111,7 @@ void render(long long now)
         gfx_rrect_stroke((SCR_W - w) / 2, 66, w, 34, 10, 2, C_ACCENT);
         gfx_text_center(F_TITLE, SCR_W / 2, 88, big_note, C_TEXT);
     }
+    if (now < osd_until && !g_locked) draw_osd();
     if (getenv("LAUNCHER_DUMP_VIEW")) {   // test aid: tab and the ids shown on this page
         FILE *df = fopen(getenv("LAUNCHER_DUMP_VIEW"), "w");
         if (df) {
@@ -121,7 +131,7 @@ void render(long long now)
 
 static void on_signal(int s) { (void)s; g_quit = 1; }
 
-static void device_key(int code)   // brightness, volume, screenshot: in the launcher's foreground
+void device_key(int code)   // brightness, volume, screenshot: in the launcher's foreground & lock screen
 {
     char m[160];
     int muted = 0, v;
@@ -136,6 +146,7 @@ static void device_key(int code)   // brightness, volume, screenshot: in the lau
         g_cfg.brightness = b;
         user_bl = b;
         cfg_save();
+        osd_show("Brightness", b, 0);
         snprintf(m, sizeof m, "Brightness %d %%", b);
         show_toast(m);
         return;
@@ -143,12 +154,22 @@ static void device_key(int code)   // brightness, volume, screenshot: in the lau
     case KEY_VOLUMEUP: case KEY_VOLUMEDOWN:
         v = vol_change(code == KEY_VOLUMEUP ? 10 : -10, &muted);
         if (v < 0) show_toast("Volume not available (wpctl)");
-        else { snprintf(m, sizeof m, "Volume %d %%", v); show_toast(m); }
+        else {
+            g_audio_muted = muted;
+            osd_show("Volume", v, muted);
+            snprintf(m, sizeof m, "Volume %d %%", v);
+            show_toast(m);
+        }
         return;
     case KEY_MUTE:
         v = vol_toggle_mute(&muted);
         if (v < 0) show_toast("Audio not available (wpctl)");
-        else { if (muted) snprintf(m, sizeof m, "Muted"); else snprintf(m, sizeof m, "Unmuted · %d %%", v); show_toast(m); }
+        else {
+            g_audio_muted = muted;
+            osd_show("Sound", v, muted);
+            if (muted) snprintf(m, sizeof m, "Muted"); else snprintf(m, sizeof m, "Unmuted · %d %%", v);
+            show_toast(m);
+        }
         return;
     case KEY_SYSRQ: case KEY_PRINT: {
         char path[256];
@@ -163,7 +184,7 @@ static void device_key(int code)   // brightness, volume, screenshot: in the lau
     }
 }
 
-static int is_device_key(int code)
+int is_device_key(int code)
 {
     return code == KEY_BRIGHTNESSUP || code == KEY_BRIGHTNESSDOWN || code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN ||
            code == KEY_MUTE || code == KEY_SYSRQ || code == KEY_PRINT;
@@ -176,7 +197,7 @@ static void handle_key(int code, int repeat)
     if (code == KEY_HELP) {
         if (mode == M_HELP) { mode = help_return; return; }
         help_return = mode;
-        help_page = mode == M_SEARCH || mode == M_MENU ? 1 : 0;
+        help_page = mode == M_SEARCH || mode == M_MENU ? 1 : mode == M_QUICK ? 2 : 0;
         mode = M_HELP;
         return;
     }
@@ -187,16 +208,17 @@ static void handle_key(int code, int repeat)
     case M_UNINST: key_uninst(code, repeat); break;
     case M_SETTINGS: key_settings(code, repeat); break;
     case M_HELP: key_help(code); break;
+    case M_QUICK: key_quick(code, repeat); break;
     }
 }
 
 static int repeatable(int code)
 {
     switch (code) {
-    case KEY_BACKSPACE: return mode == M_SEARCH || mode == M_UNINST;   // in the grid it jumps; holding it must not repeat
+    case KEY_BACKSPACE: return mode == M_SEARCH || mode == M_UNINST || (mode == M_SETTINGS && ti_purpose);
     case KEY_UP: case KEY_DOWN: case KEY_LEFT: case KEY_RIGHT:
     case KEY_BRIGHTNESSUP: case KEY_BRIGHTNESSDOWN: case KEY_VOLUMEUP: case KEY_VOLUMEDOWN: return 1;
-    case KEY_F: case KEY_X: case KEY_Z: case KEY_C: return mode != M_SEARCH;
+    case KEY_F: case KEY_X: case KEY_Z: case KEY_C: return mode != M_SEARCH && !(mode == M_SETTINGS && ti_purpose);
     case KEY_PAGEUP: case KEY_PAGEDOWN: return 1;
     default: return mode == M_SEARCH && key_char(code) != NULL;
     }
@@ -232,6 +254,7 @@ int main(int argc, char **argv)
     if (opt_layout == 1) return layout_check();
     if (opt_layout == 2) return hint_check();
     read_battery();
+    hdr_status_refresh();
     if (cfg == CFG_BROKEN) show_toast("Settings damaged · defaults loaded");
     int dt = g_cfg.dark_time >= 0 ? g_cfg.dark_time : g_al_dark_time >= 0 ? g_al_dark_time : 60;
     dark_ms = dt * 1000LL;
@@ -285,9 +308,18 @@ int main(int argc, char **argv)
                 if (batt_next > now + 5000) batt_next = now + 5000;   // notice the charger quickly
             }
         }
-        static int toast_shown;
+        static int toast_shown, osd_shown;
         if (toast_shown && now >= toast_until) { toast_shown = 0; dirty = 1; }
         if (now < toast_until && !toast_shown) { toast_shown = 1; dirty = 1; }
+        if (osd_shown && now >= osd_until) { osd_shown = 0; dirty = 1; }
+        if (now < osd_until && !osd_shown) { osd_shown = 1; dirty = 1; }
+        static long long hdr_next;
+        if (now >= hdr_next) {
+            hdr_next = now + 5000;
+            int w = hdr_wifi, b = hdr_bt, p5 = hdr_5v, ad = hdr_adb;
+            hdr_status_refresh();
+            if (w != hdr_wifi || b != hdr_bt || p5 != hdr_5v || ad != hdr_adb) dirty = 1;
+        }
         static long long blink;
         if (mode == M_SEARCH && now / 530 != blink) { blink = now / 530; dirty = 1; }
         if (kbd_missing && now >= kbd_retry) {
@@ -323,6 +355,7 @@ int main(int argc, char **argv)
         int timeout = 1000 - (int)(now % 1000);
         if (mode == M_SEARCH) timeout = 530 - (int)(now % 530);
         if (now < toast_until && toast_until - now < timeout) timeout = (int)(toast_until - now) + 5;
+        if (now < osd_until && osd_until - now < timeout) timeout = (int)(osd_until - now) + 5;
         if (tab_down && !tab_held) timeout = 50;
         if (opt_standalone && now - started < 30000 && timeout > 500) timeout = 500;
         if (!screen_off && !dimmed && !g_locked && dark_ms > 0) {
@@ -380,7 +413,13 @@ int main(int argc, char **argv)
                 continue;
             }
             if (ev.code == swallow) { if (ev.value == 0) swallow = -1; continue; }
-            if (g_locked) {   // only TAB, then ENTER; ESC darkens; anything else steps back
+            if (g_locked) {   // only TAB, then ENTER; ESC darkens; device keys (volume/brightness) work
+                if (is_device_key(ev.code) && (ev.value == 1 || (ev.value == 2 && repeatable(ev.code)))) {
+                    lock_vis_until = now_ms() + lock_off_ms();
+                    device_key(ev.code);
+                    dirty = 1;
+                    continue;
+                }
                 if (ev.value != 1) continue;
                 lock_vis_until = now_ms() + lock_off_ms();
                 if (ev.code == KEY_TAB) lock_armed = 1;

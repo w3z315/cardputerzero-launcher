@@ -39,16 +39,28 @@ int bl_write(int v)
     return fclose(f) == 0 ? 0 : -1;
 }
 
-// ---- volume via wpctl (PipeWire's default sink), percent 0..100 ----
-static int wp_query(const char *cmd, int *muted)
+// ---- volume & sinks via wpctl (PipeWire), percent 0..100 ----
+static const char *wpctl_bin(void)
 {
-    char line[256];
-    snprintf(line, sizeof line, "%s%swpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", cmd ? cmd : "", cmd ? " >/dev/null 2>&1; " : "");
-    FILE *p = popen(line, "r");
-    if (!p) return -1;
-    char out[128] = "";
-    if (!fgets(out, sizeof out, p)) out[0] = 0;
-    pclose(p);
+    const char *p = getenv("LAUNCHER_WPCTL");
+    return p && *p ? p : "/usr/bin/wpctl";
+}
+
+static int wp_run(const char *const args[], char *out, size_t cap)
+{
+    char *argv[12];
+    int n = 0;
+    argv[n++] = (char *)wpctl_bin();
+    for (int i = 0; args[i] && n < 11; i++) argv[n++] = (char *)args[i];
+    argv[n] = NULL;
+    return run_cmd(argv, NULL, out, cap, 3000);
+}
+
+int vol_get(int *muted)
+{
+    char out[256];
+    const char *a[] = {"get-volume", "@DEFAULT_AUDIO_SINK@", NULL};
+    if (wp_run(a, out, sizeof out) != 0) return -1;
     float v;
     if (sscanf(out, "Volume: %f", &v) != 1) return -1;
     if (muted) *muted = strstr(out, "MUTED") != NULL;
@@ -57,24 +69,86 @@ static int wp_query(const char *cmd, int *muted)
 
 int vol_change(int delta, int *muted)
 {
-    char cmd[128];
-    snprintf(cmd, sizeof cmd, "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0; wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ %d%%%c",
-             abs(delta), delta >= 0 ? '+' : '-');
-    return wp_query(cmd, muted);
+    char out[128], step[16];
+    const char *unmute[] = {"set-mute", "@DEFAULT_AUDIO_SINK@", "0", NULL};
+    wp_run(unmute, out, sizeof out);
+    snprintf(step, sizeof step, "%d%%%c", abs(delta), delta >= 0 ? '+' : '-');
+    const char *a[] = {"set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step, NULL};
+    if (wp_run(a, out, sizeof out) != 0) return -1;
+    return vol_get(muted);
 }
 
 int vol_toggle_mute(int *muted)
 {
-    return wp_query("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle", muted);
+    char out[128];
+    const char *a[] = {"set-mute", "@DEFAULT_AUDIO_SINK@", "toggle", NULL};
+    if (wp_run(a, out, sizeof out) != 0) return -1;
+    return vol_get(muted);
 }
-
-int vol_get(int *muted) { return wp_query(NULL, muted); }
 
 int vol_set(int pct)
 {
-    char cmd[96];
-    snprintf(cmd, sizeof cmd, "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ %d%%", pct);
-    return wp_query(cmd, NULL);
+    char out[128], val[16];
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    snprintf(val, sizeof val, "%d%%", pct);
+    const char *a[] = {"set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", val, NULL};
+    if (wp_run(a, out, sizeof out) != 0) return -1;
+    return vol_get(NULL);
+}
+
+// Parse PipeWire sinks from `wpctl status` ("Audio" → "Sinks:" section).
+int vol_sinks(audio_sink_t *out, int max)
+{
+    char buf[8192];
+    const char *a[] = {"status", NULL};
+    if (max <= 0 || wp_run(a, buf, sizeof buf) != 0) return 0;
+    int in_audio = 0, in_sinks = 0, n = 0;
+    for (char *l = strtok(buf, "\n"); l && n < max; l = strtok(NULL, "\n")) {
+        if (!strncmp(l, "Audio", 5)) { in_audio = 1; in_sinks = 0; continue; }
+        if (!strncmp(l, "Video", 5) || !strncmp(l, "Settings", 8)) { in_audio = 0; in_sinks = 0; continue; }
+        if (!in_audio) continue;
+        if (strstr(l, "Sinks:")) { in_sinks = 1; continue; }
+        if (in_sinks && (strstr(l, "Sources:") || strstr(l, "Filters:") || strstr(l, "Streams:") || strstr(l, "Devices:"))) {
+            in_sinks = 0;
+            continue;
+        }
+        if (!in_sinks) continue;
+        // Skip box-drawing UTF-8 bytes and spaces; look for optional '*' then "<id>. <name>"
+        const char *p = l;
+        int active = 0;
+        while (*p && (*p < '0' || *p > '9')) {
+            if (*p == '*') active = 1;
+            p++;
+        }
+        if (!*p) continue;
+        char *end = NULL;
+        long id = strtol(p, &end, 10);
+        if (!end || *end != '.' || id <= 0) continue;
+        const char *name = end + 1;
+        while (*name == ' ' || *name == '\t') name++;
+        if (!*name) continue;
+        char clean[64];
+        snprintf(clean, sizeof clean, "%s", name);
+        char *vol = strstr(clean, "[vol:");
+        if (vol) *vol = 0;
+        size_t len = strlen(clean);
+        while (len && (clean[len - 1] == ' ' || clean[len - 1] == '\t' || clean[len - 1] == '\r')) clean[--len] = 0;
+        if (!clean[0]) continue;
+        out[n].id = (int)id;
+        snprintf(out[n].name, sizeof out[n].name, "%s", clean);
+        out[n].active = active;
+        n++;
+    }
+    return n;
+}
+
+int vol_set_sink(int id)
+{
+    char out[128], num[16];
+    snprintf(num, sizeof num, "%d", id);
+    const char *a[] = {"set-default", num, NULL};
+    return wp_run(a, out, sizeof out) == 0 ? 0 : -1;
 }
 
 // ---- PNG writer (stored deflate, no compression library needed) ----

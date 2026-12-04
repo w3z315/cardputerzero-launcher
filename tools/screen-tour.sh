@@ -34,3 +34,7 @@ shot tab:3.5 19-lock.png
 shot p x x x x x x ok 20-settings-system.png ok 24-updates.png x ok sleep:1 25-updates-checked.png esc x x x x x x x x ok 21-confirm-power-off.png
 shot p x x x x x x ok x x x ok 22-confirm-ntp.png right ok 23-sudo-password.png
 shot p x x x x x x ok x x x x x x x x 26-system-developer.png ok 27-what-is-adb.png esc up ok 28-confirm-adb.png
+shot d 37-quick-controls.png 8 38-quick-power.png
+shot d 4 sleep:0.5 right sleep:0.5 ok 6 esc sleep:1.6 39-header-badges.png
+shot p x ok 40-settings-sound.png
+shot p x x x x x x ok x x ok 41-settings-timezone.png

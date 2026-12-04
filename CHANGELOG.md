@@ -4,6 +4,10 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+- Device control: new Quick controls panel (**D** in the grid, or via search) for Wi-Fi, Bluetooth, Flight mode, 5 V EXT/Grove, Mute, Lock and Power (restart / power off); compact status badges in the header (Wi-Fi signal, MUTE, BT, 5V, ADB).
+- Device keys everywhere: brightness (`fn+U/I`), volume (`fn+S/D`), mute (`fn+A`) and screenshots (`fn+J`, directly from `/dev/fb0`) now work while an app is running and on the lock screen, with a compact OSD bar.
+- Settings: PipeWire audio output (sink) switcher in Settings → Sound, time zone picker in Settings → System, estimated battery runtime in Settings → Info, and launcher release update check in Settings → System → Updates.
+- Input and apps: full Shift and Sym punctuation mapping in password and text fields; newly installed or updated apps are picked up automatically after returning from an app or background update without restarting the launcher.
 - Development: `make check` runs the font, layout and hint checks and scripted flows (sudo dialog, live lock-mode change, empty-battery countdown, broken config, Bluetooth pairing) against an AddressSanitizer/UBSan build; `make fuzz` fuzzes the config and `.desktop` parsers. CI runs both.
 - Fixes: the lock mode now takes effect without a restart; Settings → Apps → Visibility and Categories list every app (they stopped at 80 rows); uninstall no longer kills dpkg on a timeout; config writes check for errors and sync before replacing the file; configs with the German sort values keep their sort order.
 - Display changes (dimmed, locked, off, on, unlocked) are logged with the time, and a lock screen that stays lit too long is logged as `CHECK:`. The launcher writes its state to `$XDG_RUNTIME_DIR/cardputerzero-launcher.status` for scripts.

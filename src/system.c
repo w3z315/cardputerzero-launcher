@@ -79,9 +79,9 @@ static int ver_cmp(const char *a, const char *b)
 
 // ---- updates: the same allowlist and release check as /usr/libexec/applaunch-apps-updater ----
 upd_t upd[24];
-int upd_n, upd_loaded, upd_checked, upd_newer;
+int upd_n, upd_loaded, upd_checked, upd_newer, lch_state;
 static int upd_failed;
-char upd_when[16], al_version[48];
+char upd_when[16], al_version[48], lch_avail[48];
 
 void upd_load(void)   // the updater's APPS='pkg|repo|prefix …' list, installed packages only
 {
@@ -136,6 +136,28 @@ void upd_check(void)
         }
         if (u->state == 2) upd_newer++;
         if (u->state == -1) upd_failed++;
+    }
+    // Also check latest release of cardputerzero-launcher itself (read-only notice).
+    lch_state = -1;
+    lch_avail[0] = 0;
+    st_busy("Checking launcher …");
+    const char *la[] = {"-fsSL", "--max-time", "12", "--connect-timeout", "5", "-H", "Accept: application/vnd.github+json",
+                        "-H", "User-Agent: cardputerzero-launcher",
+                        "https://api.github.com/repos/w3z315/cardputerzero-launcher/releases/latest", NULL};
+    if (sys_run("curl", la, out, sizeof out, 15000) == 0) {
+        char *p = strstr(out, "\"tag_name\"");
+        if (p) {
+            p = strchr(p + 10, '"');
+            if (p) {
+                p++;
+                if (*p == 'v' || *p == 'V') p++;
+                char *e = strchr(p, '"');
+                if (e && e > p && (size_t)(e - p) < sizeof lch_avail) {
+                    snprintf(lch_avail, sizeof lch_avail, "%.*s", (int)(e - p), p);
+                    lch_state = ver_cmp(lch_avail, launcher_version) > 0 ? 2 : 1;
+                }
+            }
+        }
     }
     upd_checked = 1;
     time_t t = time(NULL);
@@ -216,12 +238,14 @@ void sys_refresh(void)
     sy.ext5v = led_get("ext_5v_out");
     sy.grove5v = led_get("grove_5v_out");
     sy.ok = 1;
+    hdr_status_refresh();
 }
 
 // ---- root actions: sudo, the password is asked only when there are no cached credentials ----
 int su_pending;
 struct tm st_tm;   // the time being set on P_TIME
-static const char *const SU_WHAT[] = {"", "Network time on", "Network time off", "Set the time", "ADB on", "ADB off"};
+char st_tz_pick[48];   // the time zone being set on P_TZ
+static const char *const SU_WHAT[] = {"", "Network time on", "Network time off", "Set the time", "Set time zone", "ADB on", "ADB off"};
 
 void su_exec(const char *pw)
 {
@@ -233,6 +257,8 @@ void su_exec(const char *pw)
     case SU_SETTIME:   // timedated also writes the RTC
         strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:00", &st_tm);
         cmd[0] = tdc; cmd[1] = "set-time"; cmd[2] = ts; break;
+    case SU_SETTZ:
+        cmd[0] = tdc; cmd[1] = "set-timezone"; cmd[2] = st_tz_pick; break;
     case SU_ADB_ON: case SU_ADB_OFF:   // APPLaunch's helper: gadget, drop-in, service, config.txt
         cmd[0] = "/usr/share/APPLaunch/adb/cardputer-adb"; cmd[1] = "set"; cmd[2] = su_pending == SU_ADB_ON ? "1" : "0"; break;
     default: return;
@@ -253,6 +279,7 @@ void su_exec(const char *pw)
     if (rc == 0) {
         if (adb && strstr(out, "reboot")) show_toast(su_pending == SU_ADB_ON ? "ADB on · after a restart" : "ADB off · USB hub after a restart");
         else if (su_pending == SU_SETTIME) { show_toast("Time set"); su_pending = SU_NONE; sys_refresh(); st_back(); return; }
+        else if (su_pending == SU_SETTZ) { show_toast("Time zone set"); su_pending = SU_NONE; sys_refresh(); st_back(); return; }
         else show_toast(SU_WHAT[su_pending]);
     } else if (adb && rc == 11) show_toast("ADB: no computer paired");
     else {

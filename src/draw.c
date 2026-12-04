@@ -2,12 +2,41 @@
 // toast, app icons, centred notes and one-line names.
 #define _GNU_SOURCE
 #include "ui.h"
+#include "settings.h"
+#include <stdlib.h>
 #include <string.h>
 
 static char toast[160];
 char big_note[48];          // large centred note, e.g. the new sort order
 long long big_note_until;
 long long toast_until;
+long long osd_until;
+static char osd_title[32];
+static int osd_pct, osd_muted;
+
+int g_audio_muted, hdr_wifi, hdr_bt, hdr_5v, hdr_adb;
+
+// Cheap, non-blocking status read from sysfs + cached settings state for header indicators.
+void hdr_status_refresh(void)
+{
+    char p[300], v[32];
+    int e5 = 0, g5 = 0;
+    read_line(sys_path("/sys/class/leds/ext_5v_out/brightness", p, sizeof p), v, sizeof v);
+    if (v[0]) e5 = atoi(v) > 0;
+    read_line(sys_path("/sys/class/leds/grove_5v_out/brightness", p, sizeof p), v, sizeof v);
+    if (v[0]) g5 = atoi(v) > 0;
+    hdr_5v = e5 || g5;
+
+    read_line(sys_path("/sys/class/net/wlan0/operstate", p, sizeof p), v, sizeof v);
+    hdr_wifi = !strcmp(v, "up");
+
+    if (sy.ok) hdr_adb = sy.adb_active;
+    if (bta.ok) {
+        int nc = 0;
+        if (bta.powered) for (int i = 0; i < btd_n; i++) nc += btd[i].connected;
+        hdr_bt = nc;
+    }
+}
 
 void show_toast(const char *msg)
 {
@@ -15,12 +44,68 @@ void show_toast(const char *msg)
     toast_until = now_ms() + 2200;
 }
 
+void osd_show(const char *title, int pct, int muted)
+{
+    snprintf(osd_title, sizeof osd_title, "%s", title ? title : "");
+    osd_pct = pct < 0 ? -1 : pct > 100 ? 100 : pct;
+    osd_muted = muted;
+    osd_until = now_ms() + 1400;
+}
+
+void draw_osd(void)
+{
+    int pw = 180, ph = osd_pct >= 0 ? 44 : 30;
+    int px = (SCR_W - pw) / 2, py = (SCR_H - ph) / 2;
+    gfx_rrect(px, py, pw, ph, 8, C_HEAD);
+    gfx_rrect_stroke(px, py, pw, ph, 8, 1.5f, osd_muted ? C_MUTED : C_ACCENT);
+    gfx_text(F_BOLD, px + 10, py + 19, osd_title, C_TEXT);
+    if (osd_pct >= 0) {
+        char val[24];
+        if (osd_muted) snprintf(val, sizeof val, "muted");
+        else snprintf(val, sizeof val, "%d %%", osd_pct);
+        int vw = gfx_text_w(F_DIGIT, val);
+        gfx_text(F_DIGIT, px + pw - 10 - vw, py + 19, val, osd_muted ? C_MUTED : C_ACCENT);
+        int bx = px + 10, by = py + 28, bw = pw - 20, bh = 7;
+        gfx_rrect(bx, by, bw, bh, 3, C_PILL);
+        int fw = bw * osd_pct / 100;
+        if (fw > 0) gfx_rrect(bx, by, fw < 6 ? 6 : fw, bh, 3, osd_muted ? C_MUTED : C_ACCENT);
+    }
+}
+
 void pill(int x, int y, int w, int h, uint32_t c) { gfx_rrect(x, y, w, h, h / 2.f, c); }
+
+static int hdr_tabs_width(const font_t *f, int gap, int arrows, int pills, int shorten)
+{
+    int w = 3;
+    if (pills) w += gfx_text_w(F_TAB, "Q") + 6 + 6 + gfx_text_w(F_TAB, "E") + 6 + 6;
+    else w += gfx_text_w(F_TAB, "Q") + 4 + gfx_text_w(F_TAB, "E") + 4;
+    if (arrows) w += (gfx_text_w(f, "‹") + 3) * 2;
+    int first = 1;
+    for (int i2 = 0; i2 < TAB_N; i2++) {
+        if (!tab_shown(i2)) continue;
+        const char *l = shorten && i2 == 3 ? "Tools" : TAB_LABEL[i2];
+        w += gfx_text_w(f, l) + (first ? 0 : gap < 0 ? -gap : gap * 2 + gfx_text_w(f, "·"));
+        first = 0;
+    }
+    return w;
+}
+
+static void draw_hdr_badge(int *rx, int min_x, const char *txt, uint32_t bg, uint32_t fg)
+{
+    int w = gfx_text_w(F_COND10, txt) + 6;
+    if (*rx - w < min_x) return;
+    *rx -= w;
+    pill(*rx, 2, w, 14, bg);
+    gfx_text(F_COND10, *rx + 3, 13, txt, fg);
+    *rx -= 3;
+}
 
 void draw_header(void)
 {
     gfx_rect(0, 0, SCR_W, HEAD_H, C_HEAD);
-    // right: clock + battery
+    // Reserve at least what the most compact tab variant needs so badges never overlap the tabs.
+    int min_x = hdr_tabs_width(F_COND10, -4, 0, 0, 1) + 6;
+    // right: battery + clock + compact status indicators (highest priority first)
     int rx = SCR_W - 3;
     if (batt_pct >= 0) {
         char b[16];
@@ -39,29 +124,29 @@ void draw_header(void)
         int w = gfx_text_w(F_DIGIT, clk);
         rx -= w;
         gfx_text(F_DIGIT, rx, 13, clk, C_TEXT);
-        rx -= 6;
+        rx -= 5;
     }
+    if (hdr_adb) draw_hdr_badge(&rx, min_x, "ADB", C_BATT_LO, 0xFFFFFF);
+    if (hdr_5v) draw_hdr_badge(&rx, min_x, "5V", C_ACCENT, C_ONACC);
+    if (g_audio_muted) draw_hdr_badge(&rx, min_x, "✕", C_PILL, C_MUTED);
+    if (hdr_bt > 0) draw_hdr_badge(&rx, min_x, "BT", C_PILL, C_ACCENT);
+    if (hdr_wifi && rx - 10 >= min_x) {   // 3 compact signal bars
+        rx -= 8;
+        gfx_rect(rx, 11, 2, 3, C_TEXT);
+        gfx_rect(rx + 3, 9, 2, 5, C_TEXT);
+        gfx_rect(rx + 6, 6, 2, 8, C_TEXT);
+        rx -= 4;
+    }
+    rx -= 1;
     // left: "Q ‹  ★ · Alle · …  › E". Try the roomiest variant that fits next to clock and battery.
     // gap: space either side of the "·" separator; gap < 0: no separator, -gap px of space instead
     struct { const font_t *f; int gap, arrows, pills, shorten; } v[] = {
         {F_SMALL, 5, 1, 1, 0}, {F_TAB, 5, 1, 1, 0}, {F_TAB, 4, 0, 1, 0}, {F_TAB, -7, 0, 1, 0},
-        {F_TAB, -6, 0, 1, 1}, {F_TAB, 3, 0, 0, 1}};
-    int pick = 5;
+        {F_TAB, -6, 0, 1, 1}, {F_TAB, 3, 0, 0, 1}, {F_COND10, -4, 0, 0, 1}};
+    int pick = 6;
     const char *labels[TAB_N];
-    for (int k = 0; k < 6; k++) {
-        const font_t *f = v[k].f;
-        int w = 3;
-        if (v[k].pills) w += gfx_text_w(F_TAB, "Q") + 6 + 6 + gfx_text_w(F_TAB, "E") + 6 + 6;
-        else w += gfx_text_w(F_TAB, "Q") + 4 + gfx_text_w(F_TAB, "E") + 4;
-        if (v[k].arrows) w += (gfx_text_w(f, "‹") + 3) * 2;
-        int first = 1;
-        for (int i2 = 0; i2 < TAB_N; i2++) {
-            if (!tab_shown(i2)) continue;
-            const char *l = v[k].shorten && i2 == 3 ? "Tools" : TAB_LABEL[i2];
-            w += gfx_text_w(f, l) + (first ? 0 : v[k].gap < 0 ? -v[k].gap : v[k].gap * 2 + gfx_text_w(f, "·"));
-            first = 0;
-        }
-        if (w <= rx - 2) { pick = k; break; }
+    for (int k = 0; k < 7; k++) {
+        if (hdr_tabs_width(v[k].f, v[k].gap, v[k].arrows, v[k].pills, v[k].shorten) <= rx - 2) { pick = k; break; }
     }
     const font_t *f = v[pick].f;
     int gap = v[pick].gap, x = 3;

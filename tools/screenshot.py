@@ -48,9 +48,10 @@ W, H = 320, 170
 
 # linux/input-event-codes.h
 KEYS = {
-    "esc": 1, "minus": 12, "bksp": 14, "backspace": 14, "tab": 15, "ok": 28, "enter": 28,
+    "esc": 1, "minus": 12, "equal": 13, "bksp": 14, "backspace": 14, "tab": 15, "ok": 28, "enter": 28,
     "space": 57, "dot": 52, "slash": 53, "up": 103, "pgup": 104, "left": 105, "right": 106,
-    "down": 108, "pgdn": 109, "help": 138, "shift": 42,
+    "down": 108, "pgdn": 109, "mute": 113, "voldown": 114, "volup": 115, "help": 138,
+    "shift": 42, "print": 210, "bldown": 224, "blup": 225,
 }
 for i, row in enumerate(("qwertyuiop", "asdfghjkl", "zxcvbnm")):
     for j, ch in enumerate(row):
@@ -141,10 +142,22 @@ class Sim:
             # installed versions of the stock apps the updater knows; everything else "not installed"
             "dpkg-query": 'case "$3" in m5cardputerzero-files) printf 1.0.3 ;; m5cardputerzero-music) printf 1.0.2 ;; '
                           'm5cardputerzero-piano) printf 1.0.1 ;; applaunch) printf 0.6.111 ;; *) exit 1 ;; esac',
-            # the GitHub release API: Files has a newer release
-            "curl": 'for a; do u=$a; done; case "$u" in *Files*) v=1.0.4; p=m5cardputerzero-files_ ;; '
+            # the GitHub release API: Files has a newer release; launcher also reports a newer tag
+            "curl": 'for a; do u=$a; done; case "$u" in *cardputerzero-launcher*) printf \'{"tag_name": "v0.6.0"}\'; exit 0 ;; '
+                    '*Files*) v=1.0.4; p=m5cardputerzero-files_ ;; '
                     '*Music*) v=1.0.2; p=m5cardputerzero-music_ ;; *) v=1.0.1; p=m5cardputerzero-piano_ ;; esac; '
                     'printf \'{"tag_name": "v%s", "assets": [{"name": "%s%s_m5stack1_arm64.deb"}]}\' $v $p $v',
+            "wpctl": 'st="%s/wpctl"; mkdir -p "$st"; vol=$(cat "$st/vol" 2>/dev/null || echo 60); '
+                     'mut=$(cat "$st/mut" 2>/dev/null || echo 0); snk=$(cat "$st/sink" 2>/dev/null || echo 42); '
+                     'case "$1" in '
+                     'get-volume) awk -v v="$vol" -v m="$mut" \'BEGIN{printf "Volume: %%.2f%%s\\n", v/100, m ? " [MUTED]" : ""}\' ;; '
+                     'set-mute) if [ "$3" = 0 ]; then echo 0 > "$st/mut"; else echo $((1-mut)) > "$st/mut"; fi ;; '
+                     'set-volume) d=$(printf "%%s" "$4" | tr -dc 0-9); case "$4" in *+) vol=$((vol+d)) ;; *-) vol=$((vol-d)) ;; *) vol=$d ;; esac; '
+                     '[ "$vol" -gt 100 ] && vol=100; [ "$vol" -lt 0 ] && vol=0; echo "$vol" > "$st/vol" ;; '
+                     'set-default) echo "$2" > "$st/sink" ;; '
+                     'status) m1=" "; m2=" "; [ "$snk" = 42 ] && m1="*" || m2="*"; '
+                     'printf "Audio\\n |- Sinks:\\n |  %%s 42. Built-in Speaker [vol: 0.60]\\n |  %%s 57. Bluetooth Headphones [vol: 0.80]\\n |- Sources:\\n" "$m1" "$m2" ;; '
+                     'esac' % tmp,
             "sudo": '[ "$1" = -n ] && { echo "sudo: a password is required" >&2; exit 1; }; cat >/dev/null; echo "Sorry, try again." >&2; exit 1',
         }
         self.tmp = tmp
@@ -188,7 +201,8 @@ class Sim:
             pass
         env.update(HOME=home, LAUNCHER_FB=self.fb, LAUNCHER_KBD=self.kbd, LAUNCHER_ROOT=root,
                    LAUNCHER_BACKLIGHT=bl, LAUNCHER_SIM_BATTERY=str(battery),
-                   LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY=os.path.join(fakebin, "dpkg-query"),
+                   LAUNCHER_NMCLI="/bin/true", LAUNCHER_WPCTL=os.path.join(fakebin, "wpctl"),
+                   LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY=os.path.join(fakebin, "dpkg-query"),
                    LAUNCHER_FAKEBIN=fakebin, LAUNCHER_SYSROOT=sysroot, XDG_RUNTIME_DIR=tmp)
         env.update(env_extra or {})
         self.log = open(os.path.join(tmp, "launcher.log"), "w")

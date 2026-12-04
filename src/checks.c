@@ -106,6 +106,9 @@ int hint_check(void)
         snprintf(name, sizeof name, "help page %d", help_page + 1);
         bad += hint_need(name, help_k);
     }
+    static const char *const quick_k[] = {"F/X/Z/C", "OK", "1–8", "ESC", NULL};
+    open_quick(); render(now_ms());
+    bad += hint_need("Quick controls", quick_k);
     static const char *const st_val[] = {"F/X", "Z/C", "ESC", NULL};
     static const char *const st_pg[] = {"F/X", "OK", "ESC", NULL};
     for (int pg = 0; pg < P_N; pg++) {

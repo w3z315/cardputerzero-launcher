@@ -21,7 +21,7 @@ static void st_run(int id);
 
 const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
                                             "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
-                                            "Saved networks", "System", "Updates", "Set the time", "ADB", "Bluetooth",
+                                            "Saved networks", "System", "Updates", "Set the time", "Time zone", "ADB", "Bluetooth",
                                             "New devices", "Licences"};
 srow_t st_rows[600];   // Visibility and Categories list every app
 int st_n, st_page, st_sel;
@@ -36,6 +36,15 @@ static int nw_info_ok;
 static long long st_confirm_opened;
 static char st_pics[24][256];
 static int st_npics;
+static audio_sink_t st_sinks[8];
+static int st_nsinks;
+static const char *const TIMEZONES[] = {
+    "Etc/UTC", "Europe/Berlin", "Europe/Vienna", "Europe/Zurich", "Europe/London",
+    "Europe/Paris", "Europe/Amsterdam", "America/New_York", "America/Chicago",
+    "America/Denver", "America/Los_Angeles", "Asia/Tokyo", "Asia/Shanghai",
+    "Asia/Singapore", "Australia/Sydney"
+};
+#define NTIMEZONES ((int)(sizeof TIMEZONES / sizeof *TIMEZONES))
 
 static void st_add(int type, int id, int arg, const char *label, const char *value)
 {
@@ -73,7 +82,11 @@ static void scan_pictures(void)   // ~/Pictures/Sperrbilder/*.png
     struct dirent *e;
     while (d && (e = readdir(d)) && st_npics < 24) {
         size_t n = strlen(e->d_name);
-        if (n > 4 && !strcasecmp(e->d_name + n - 4, ".png")) snprintf(st_pics[st_npics++], 256, "%s/%s", dir, e->d_name);
+        if (n > 4 && !strcasecmp(e->d_name + n - 4, ".png")) {
+            char full[600];
+            int len = snprintf(full, sizeof full, "%s/%s", dir, e->d_name);
+            if (len > 0 && (size_t)len < sizeof st_pics[0]) memcpy(st_pics[st_npics++], full, (size_t)len + 1);
+        }
     }
     if (d) closedir(d);
     for (int i = 1; i < st_npics; i++)
@@ -249,10 +262,17 @@ void build_settings(void)
         break;
     case P_SOUND: {
         int muted = 0, vol = vol_get(&muted);
+        if (vol >= 0) g_audio_muted = muted;
+        st_nsinks = vol_sinks(st_sinks, (int)(sizeof st_sinks / sizeof *st_sinks));
         if (vol < 0) snprintf(v, sizeof v, "not available");
         else snprintf(v, sizeof v, "%d %%%s", vol, muted ? " (off)" : "");
         st_add(SR_VALUE, I_VOL, 0, "Volume", v);
         st_add(SR_VALUE, I_MUTE, 0, "Sound", vol < 0 ? "–" : muted ? "off" : "on");
+        if (st_nsinks > 0) {
+            const char *cur = st_sinks[0].name;
+            for (int i = 0; i < st_nsinks; i++) if (st_sinks[i].active) { cur = st_sinks[i].name; break; }
+            st_add(SR_VALUE, I_SINK, 0, "Output", cur);
+        }
         st_add(SR_VALUE, I_SOUNDS, 0, "Lock and unlock sound", sounds_on() ? "on" : "off");
         break;
     }
@@ -300,7 +320,7 @@ void build_settings(void)
         st_add(SR_HEAD, I_NONE, 0, "Date & time", NULL);
         fmt_now(v, sizeof v);
         st_add(SR_INFO, I_NONE, 0, "Now", v);
-        st_add(SR_INFO, I_NONE, 0, "Time zone", sy.tz[0] ? sy.tz : "–");
+        st_add(SR_PAGE, I_PAGE, P_TZ, "Time zone", sy.tz[0] ? sy.tz : "–");
         st_add(SR_VALUE, I_NTP, 0, "Network time (NTP)", sy.ntp < 0 ? "–" : !sy.ntp ? "off" : sy.ntp_sync == 1 ? "on · synced" : "on");
         if (sy.ntp == 0) st_add(SR_PAGE, I_PAGE, P_TIME, "Set the time", "");
         else st_add(SR_INFO, I_NONE, 0, "Set the time", "network time off first");
@@ -337,6 +357,12 @@ void build_settings(void)
             st_add(SR_INFO, I_NONE, 0, u->repo, v);
         }
         st_add(SR_HEAD, I_NONE, 0, "Launcher", NULL);
+        snprintf(b, sizeof b, "Launcher %s", launcher_version);
+        if (lch_state == 2) snprintf(v, sizeof v, "→ %s available", lch_avail);
+        else if (lch_state == 1) snprintf(v, sizeof v, "up to date");
+        else if (lch_state == -1 && upd_checked) snprintf(v, sizeof v, "check failed");
+        else snprintf(v, sizeof v, "cardputerzero-launcher");
+        st_add(SR_INFO, I_NONE, 0, b, v);
         snprintf(b, sizeof b, "APPLaunch %s", al_version[0] ? al_version : "–");
         st_add(SR_INFO, I_NONE, 0, b, "only from APPLaunch");
         break;
@@ -347,6 +373,13 @@ void build_settings(void)
         for (int i = 0; i < 5; i++) { snprintf(v, sizeof v, i ? "%02d" : "%d", val[i]); st_add(SR_VALUE, I_TSET, i, L[i], v); }
         strftime(v, sizeof v, "%Y-%m-%d %H:%M", &st_tm);
         st_add(SR_ACTION, I_TAPPLY, 0, "Apply …", v);
+        break;
+    }
+    case P_TZ: {
+        for (int i = 0; i < NTIMEZONES; i++) {
+            int cur = !strcmp(sy.tz, TIMEZONES[i]);
+            st_add(SR_ACTION, I_TZ, i, TIMEZONES[i], cur ? "✓ current" : "");
+        }
         break;
     }
     case P_ADBINFO: {
@@ -388,18 +421,39 @@ void build_settings(void)
         st_add(SR_INFO, I_NONE, 0, "Current", v);
         if (batt_ua && batt_uv) snprintf(v, sizeof v, "%.2f W", fabs(batt_ua / 1e6 * batt_uv / 1e6)); else snprintf(v, sizeof v, "–");
         st_add(SR_INFO, I_NONE, 0, "Power", v);
-        DIR *d = opendir("/sys/class/power_supply");
+        char psdir[300];
+        DIR *d = opendir(sys_path("/sys/class/power_supply", psdir, sizeof psdir));
         struct dirent *e;
         while (d && (e = readdir(d))) {
             if (e->d_name[0] == '.') continue;
-            char p[300], x[32];
-            snprintf(p, sizeof p, "/sys/class/power_supply/%s/voltage_now", e->d_name);
+            char p[600], x[32];
+            snprintf(p, sizeof p, "%s/%s/type", psdir, e->d_name);
+            read_line(p, x, sizeof x);
+            if (x[0] && strncmp(x, "Battery", 7)) continue;
+            snprintf(p, sizeof p, "%s/%s/time_to_empty_now", psdir, e->d_name);
+            read_line(p, x, sizeof x);
+            long tte = x[0] ? atol(x) : 0;
+            snprintf(p, sizeof p, "%s/%s/charge_now", psdir, e->d_name);
+            read_line(p, x, sizeof x);
+            long cnow = x[0] ? atol(x) : 0;
+            snprintf(p, sizeof p, "%s/%s/charge_full", psdir, e->d_name);
+            read_line(p, x, sizeof x);
+            long cfull = x[0] ? atol(x) : 0;
+            int mins = 0;
+            if (batt_dis && tte > 60 && tte < 360000) mins = (int)(tte / 60);
+            else if (batt_dis && batt_ua < -10000 && cnow > 0) mins = (int)((double)cnow / (-batt_ua) * 60.0 + 0.5);
+            else if (batt_chg && batt_ua > 10000 && cfull > cnow) mins = (int)((double)(cfull - cnow) / batt_ua * 60.0 + 0.5);
+            if (mins > 0 && mins < 6000) {
+                snprintf(v, sizeof v, "~%d h %02d min %s", mins / 60, mins % 60, batt_chg ? "to full" : "left");
+                st_add(SR_INFO, I_NONE, 0, "Estimated", v);
+            }
+            snprintf(p, sizeof p, "%s/%s/voltage_now", psdir, e->d_name);
             read_line(p, x, sizeof x);
             if (x[0]) { snprintf(v, sizeof v, "%.2f V", atol(x) / 1e6); st_add(SR_INFO, I_NONE, 0, "Voltage", v); }
-            snprintf(p, sizeof p, "/sys/class/power_supply/%s/temp", e->d_name);
+            snprintf(p, sizeof p, "%s/%s/temp", psdir, e->d_name);
             read_line(p, x, sizeof x);
             if (x[0]) { snprintf(v, sizeof v, "%.1f °C", atoi(x) / 10.0); st_add(SR_INFO, I_NONE, 0, "Temperature", v); }
-            snprintf(p, sizeof p, "/sys/class/power_supply/%s/cycle_count", e->d_name);
+            snprintf(p, sizeof p, "%s/%s/cycle_count", psdir, e->d_name);
             read_line(p, x, sizeof x);
             if (x[0]) st_add(SR_INFO, I_NONE, 0, "Charge cycles", x);
             break;
@@ -498,7 +552,10 @@ int settings_tick(void)
             last_mt = mt; rebuild = 1;
             char ust[96];
             int run = upd_status(ust, sizeof ust);
-            if (was_running && !run && upd_loaded) upd_load();   // versions changed
+            if (was_running && !run) {
+                if (upd_loaded) upd_load();   // versions changed
+                if (apps_reload_if_changed()) build_view();
+            }
             was_running = run;
         }
     }
@@ -589,13 +646,36 @@ static void st_change(srow_t *r, int dir)
         break;
     }
     case I_VOL: {
-        int muted;
+        int muted = 0;
         int v = vol_change(dir * 10, &muted);
         if (v < 0) show_toast("Volume not available (wpctl)");
-        else if (sounds_on()) play_sound("select.mp3");   // hear the new level right away
+        else {
+            g_audio_muted = muted;
+            if (sounds_on()) play_sound("select.mp3");   // hear the new level right away
+        }
+        build_settings();
         return;
     }
-    case I_MUTE: { int muted; vol_toggle_mute(&muted); return; }
+    case I_MUTE: {
+        int muted = 0;
+        if (vol_toggle_mute(&muted) >= 0) g_audio_muted = muted;
+        build_settings();
+        return;
+    }
+    case I_SINK: {
+        if (st_nsinks < 2) { show_toast("Only one audio output"); return; }
+        int cur = 0;
+        for (int i = 0; i < st_nsinks; i++) if (st_sinks[i].active) { cur = i; break; }
+        int nxt = (cur + st_nsinks + dir) % st_nsinks;
+        if (vol_set_sink(st_sinks[nxt].id)) show_toast("Cannot switch audio output");
+        else {
+            char m[96];
+            snprintf(m, sizeof m, "Output: %.60s", st_sinks[nxt].name);
+            show_toast(m);
+        }
+        build_settings();
+        return;
+    }
     case I_SOUNDS: g_cfg.sounds = !sounds_on(); break;
     case I_WIFI_ON:
         if (nw_info.wifi_on) { st_confirm = I_WIFI_ON; st_confirm_sel = 0; st_confirm_opened = now_ms(); return; }
@@ -780,6 +860,12 @@ static void st_run(int id)   // actions after confirmation (or without one)
     case I_BT_AGENT: bt_agent_answer(1, NULL); break;
     case I_ADB: su_start(sy.adb_active || sy.adb_enabled ? SU_ADB_OFF : SU_ADB_ON); break;
     case I_TAPPLY: su_start(SU_SETTIME); break;
+    case I_TZ:
+        if (st_confirm_arg >= 0 && st_confirm_arg < NTIMEZONES) {
+            snprintf(st_tz_pick, sizeof st_tz_pick, "%s", TIMEZONES[st_confirm_arg]);
+            su_start(SU_SETTZ);
+        }
+        break;
     case I_UPD_CHECK: upd_check(); build_settings(); break;
     case I_UPD_RUN: {   // polkit lets members of "sudo" start this unit without a password
         const char *a[] = {"start", "--no-block", "applaunch-apps-updater.service", NULL};
@@ -837,6 +923,10 @@ static const char *confirm_text(int id)
     case I_REBOOT: return "Restart?\nRunning apps are closed.";
     case I_POWEROFF: return "Power off?\nRunning apps are closed.";
     case I_TAPPLY: strftime(st_confirm_buf, sizeof st_confirm_buf, "Set the time to %Y-%m-%d %H:%M?\nNeeds the sudo password.", &st_tm); return st_confirm_buf;
+    case I_TZ:
+        snprintf(st_confirm_buf, sizeof st_confirm_buf, "Set time zone to %s?\nNeeds the sudo password.",
+                 st_confirm_arg >= 0 && st_confirm_arg < NTIMEZONES ? TIMEZONES[st_confirm_arg] : "");
+        return st_confirm_buf;
     }
     return "";
 }
@@ -880,11 +970,9 @@ void key_settings(int code, int repeat)
             explicit_bzero(pw, sizeof pw);
             return;
         }
-        const char *c = key_char(code);
-        if (c && n + 1 < sizeof ti_buf && (c[0] != ' ' || ti_purpose == TI_HSSID || n)) {
-            char ch = c[0];
-            if (g_shift && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
-            ti_buf[n] = ch; ti_buf[n + 1] = 0;
+        int ch = key_char_shift(code, g_shift);
+        if (ch && n + 1 < sizeof ti_buf && (ch != ' ' || ti_purpose == TI_HSSID || n)) {
+            ti_buf[n] = (char)ch; ti_buf[n + 1] = 0;
         }
         return;
     }
@@ -1069,9 +1157,10 @@ void settings_hints(void)
 
 // Settings found by the search: label → page and row
 static const struct { const char *label; int page, id; } ST_SEARCH[] = {
+    {"Quick controls", -1, I_NONE}, {"Flight mode", -1, I_NONE},
     {"Brightness", P_DISPLAY, I_BRIGHT}, {"Dim", P_DISPLAY, I_DARK}, {"Lock", P_DISPLAY, I_LOCKMODE},
     {"Lock screen off after", P_DISPLAY, I_OFFT}, {"Display off", P_DISPLAY, I_BLOFF}, {"Lock now", P_DISPLAY, I_LOCKNOW}, {"Volume", P_SOUND, I_VOL},
-    {"Sound", P_SOUND, I_MUTE}, {"Lock sound", P_SOUND, I_SOUNDS}, {"Background", P_LOOK, I_WALL},
+    {"Sound", P_SOUND, I_MUTE}, {"Audio output", P_SOUND, I_SINK}, {"Lock sound", P_SOUND, I_SOUNDS}, {"Background", P_LOOK, I_WALL},
     {"Lock screen", P_LOOK, I_LOCKPIC}, {"Accent colour", P_LOOK, I_ACCENT}, {"Sort order", P_LOOK, I_SORT},
     {"Fill empty ★ slots", P_LOOK, I_FILL}, {"Arrange favourites", P_FAVS, I_FAVSLOT},
     {"Visibility", P_HIDDEN, I_HIDE}, {"Categories", P_CATS, I_CAT}, {"Clear learned search", P_APPS, I_RESET_PICKS},
@@ -1079,7 +1168,7 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"Storage", P_INFO, I_NONE}, {"IP address", P_INFO, I_NONE}, {"Key help", P_MAIN, I_HELP}, {"Licences", P_LICENSES, I_NONE},
     {"Old launcher", P_MAIN, I_OLD}, {"Wi-Fi", P_NET, I_WIFI_ON}, {"Network", P_NET, I_NONE},
     {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH},
-    {"System", P_SYSTEM, I_NONE}, {"Updates", P_UPDATES, I_UPD_CHECK}, {"Date and time", P_SYSTEM, I_NTP}, {"Network time (NTP)", P_SYSTEM, I_NTP},
+    {"System", P_SYSTEM, I_NONE}, {"Updates", P_UPDATES, I_UPD_CHECK}, {"Date and time", P_SYSTEM, I_NTP}, {"Time zone", P_TZ, I_NONE}, {"Network time (NTP)", P_SYSTEM, I_NTP},
     {"5 V on the EXT port", P_SYSTEM, I_EXT5V}, {"5 V on the Grove port", P_SYSTEM, I_GROVE5V},
     {"ADB over USB", P_SYSTEM, I_ADB}, {"Bluetooth", P_BT, I_BT_POWER}, {"Pair Bluetooth devices", P_BT, I_BT_SCAN}, {"Bluetooth name", P_BT, I_BT_NAME}, {"Power off when empty", P_SYSTEM, I_BATTOFF}, {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
 #define NST_SEARCH ((int)(sizeof ST_SEARCH / sizeof *ST_SEARCH))
@@ -1097,11 +1186,12 @@ void add_setting_hits(void)
 
 void open_setting_hit(int k)
 {
-    open_settings(P_MAIN);
     int page = ST_SEARCH[k].page;
+    if (page < 0) { open_quick(); return; }
+    open_settings(P_MAIN);
     if (page != P_MAIN) {
         int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED || page == P_BT ? P_NET
-                   : page == P_TIME || page == P_UPDATES || page == P_ADBINFO ? P_SYSTEM : P_MAIN;
+                   : page == P_TIME || page == P_TZ || page == P_UPDATES || page == P_ADBINFO ? P_SYSTEM : P_MAIN;
         if (parent != P_MAIN) { st_go(parent); }
         st_go(page);
     }
@@ -1115,6 +1205,7 @@ void draw_setting_hit(int k, int y)
     if (sa >= 0) draw_app_icon(&g_apps[sa], sa, 10, y + 4, 25);
     draw_name_line(42, y + 14, ST_SEARCH[k].label, 264, C_TEXT, query);
     char sub[96];
-    snprintf(sub, sizeof sub, "Setting · %s", PAGE_TITLE[ST_SEARCH[k].page]);
+    if (ST_SEARCH[k].page < 0) snprintf(sub, sizeof sub, "Quick controls · D in grid");
+    else snprintf(sub, sizeof sub, "Setting · %s", PAGE_TITLE[ST_SEARCH[k].page]);
     gfx_text_fit(F_SMALL, 42, y + 28, sub, 266, C_MUTED);
 }

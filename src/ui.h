@@ -18,13 +18,15 @@
 // ---- main.c: options, screen mode, render and status ----
 extern const char launcher_version[];
 extern int opt_standalone, opt_grab;
-enum { M_GRID, M_SEARCH, M_MENU, M_HELP, M_UNINST, M_SETTINGS };
+enum { M_GRID, M_SEARCH, M_MENU, M_HELP, M_UNINST, M_SETTINGS, M_QUICK };
 extern int mode;
 extern volatile sig_atomic_t g_quit;
 extern int kbd_missing;
 long long now_ms(void);
 void render(long long now);
 void write_status(const char *app);
+int is_device_key(int code);
+void device_key(int code);
 
 // ---- fb.c: framebuffer, keyboard, key mapping ----
 extern int fb_line;
@@ -38,6 +40,7 @@ void fb_black(void);
 int kbd_open(int grab);
 void kbd_close(void);
 const char *key_char(int code);
+int key_char_shift(int code, int shift);   // full text-field input (Shift + M5 Sym layer), 0 if none
 int digit_pos(int code);   // KEY_1..KEY_0 → 0..9
 
 // ---- display.c: battery, dimming and display off, lock screen, empty-battery countdown ----
@@ -67,12 +70,16 @@ void lock_now(void);
 void render_lock(void);
 void render_crit(long long now);
 
-// ---- draw.c: header, hint bar, toast, shared drawing ----
+// ---- draw.c: header, hint bar, toast, OSD, shared drawing ----
 extern char big_note[48];
-extern long long big_note_until, toast_until;
+extern long long big_note_until, toast_until, osd_until;
 extern char g_hint_keys[96];
 extern int g_hint_over;
+extern int g_audio_muted, hdr_wifi, hdr_bt, hdr_5v, hdr_adb;
+void hdr_status_refresh(void);
 void show_toast(const char *msg);
+void osd_show(const char *title, int pct, int muted);
+void draw_osd(void);
 void pill(int x, int y, int w, int h, uint32_t c);
 void draw_header(void);
 void draw_hints4(const char *const *kt, int n, const char *right);
@@ -138,6 +145,12 @@ extern int help_return, help_page;
 void draw_help(void);
 void help_hints(void);
 void key_help(int code);
+
+// ---- quick.c: device quick controls overlay ----
+void open_quick(void);
+void draw_quick(void);
+void quick_hints(void);
+void key_quick(int code, int repeat);
 
 // ---- launch.c ----
 void launch(int idx);

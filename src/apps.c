@@ -178,9 +178,37 @@ static const struct builtin {
      "LaunchWizard · first-boot setup", "", 1},
 };
 
+static uint64_t s_apps_sig;
+
+static uint64_t apps_dir_sig(void)
+{
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s/applications", g_root);
+    struct stat dst;
+    uint64_t h = 14695981039346656037ULL;
+    if (!stat(dir, &dst)) h = (h ^ (uint64_t)dst.st_mtim.tv_sec ^ ((uint64_t)dst.st_mtim.tv_nsec << 1)) * 1099511628211ULL;
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        size_t n = strlen(e->d_name);
+        if (n <= 8 || strcmp(e->d_name + n - 8, ".desktop")) continue;
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(path, &st)) continue;
+        uint64_t fh = 2166136261u;
+        for (const unsigned char *p = (const unsigned char *)e->d_name; *p; p++) fh = (fh ^ *p) * 16777619u;
+        // XOR combine so directory entry order does not affect the signature
+        h ^= fh ^ ((uint64_t)st.st_mtim.tv_sec * 2654435761ULL) ^ (uint64_t)st.st_size;
+    }
+    if (d) closedir(d);
+    return h;
+}
+
 void apps_load(void)
 {
     int cap = 0;
+    s_apps_sig = apps_dir_sig();
     char dir[512];
     snprintf(dir, sizeof dir, "%s/applications", g_root);
     DIR *d = opendir(dir);
@@ -230,6 +258,34 @@ void apps_load(void)
             if (app_cmp_name(&x, &y) <= 0) break;
             app_t t = g_apps[j]; g_apps[j] = g_apps[j - 1]; g_apps[j - 1] = t;
         }
+}
+
+int apps_reload_if_changed(void)
+{
+    uint64_t sig = apps_dir_sig();
+    if (sig == s_apps_sig) return 0;
+    app_t *old = g_apps;
+    int old_n = g_napps;
+    g_apps = NULL;
+    g_napps = 0;
+    apps_load();
+    applaunch_settings_load();
+    for (int i = 0; i < old_n; i++) {
+        int ni = app_find(old[i].id);
+        if (ni >= 0) {
+            app_t *a = &g_apps[ni];
+            a->count = old[i].count;
+            a->last_used = old[i].last_used;
+            a->hidden = old[i].hidden;
+            a->shown = old[i].shown;
+            if (old[i].cat != old[i].cat_default) a->cat = old[i].cat;
+        }
+        free(old[i].ic36.px);
+        free(old[i].ic32.px);
+        free(old[i].ic25.px);
+    }
+    free(old);
+    return 1;
 }
 
 int app_find(const char *id)
