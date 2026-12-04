@@ -361,20 +361,24 @@ static int user_brightness(void)
 
 static void fb_black(void);
 
+static void write_status(const char *app);
 static void display_dim(void)
 {
     if (dimmed || screen_off) return;
+    LOGS("display dimmed (no key for dark_time)");
     int b = bl_read();
     if (b > 0) user_bl = b;
     int d = user_brightness() * 15 / 100;
     bl_write(d < 3 ? 3 : d);
     dimmed = 1;
     dim_since = now_ms();
+    write_status(NULL);
 }
 
 static void display_off(void)
 {
     if (screen_off) return;
+    LOGS("display off");
     if (!dimmed) { int b = bl_read(); if (b > 0) user_bl = b; }
     // black first, and give the panel's deferred update time to copy it to the display memory
     // before the pipe stops; otherwise the last picture stays in the panel
@@ -390,11 +394,13 @@ static void display_off(void)
     }
     screen_off = 1;
     dimmed = 0;
+    write_status(NULL);
 }
 
 static void display_on(void)   // full brightness again, from dimmed or off
 {
     if (!screen_off && !dimmed) return;
+    LOGS("display on (from %s)", screen_off ? "off" : "dimmed");
     if (screen_off) fb_blank(0);
     int b = user_brightness();
     bl_write(b);   // the driver rewrites both PWM registers
@@ -1013,6 +1019,7 @@ static void reap_children(void) { while (waitpid(-1, NULL, WNOHANG) > 0) {} }
 
 static void lock_now(int dark)
 {
+    LOGS("locked, lock screen lit for %d s", lock_off_ms() / 1000);
     g_locked = 1;
     lock_armed = 0;
     mode = M_GRID;   // menus, search and dialogs close
@@ -1056,6 +1063,31 @@ static void launch(int idx);
 static void open_search(int slot);
 #include "settings.inc"
 
+// State for test scripts and automation: $XDG_RUNTIME_DIR/cardputerzero-launcher.status, one line
+// "key=value …", rewritten when it changes. app= names a running app (keys would go to it).
+static void write_status(const char *app)
+{
+    static const char *const MODE[] = {"grid", "search", "menu", "help", "uninst", "settings"};
+    static char last[256];
+    char st[256], page[40] = "-";
+    if (mode == M_SETTINGS) {
+        snprintf(page, sizeof page, "%s", PAGE_TITLE[st_page]);
+        for (char *c = page; *c; c++) if (*c == ' ') *c = '_';
+    }
+    snprintf(st, sizeof st, "app=%s mode=%s page=%s locked=%d screen=%s dialog=%d crit=%d\n", app && *app ? app : "-",
+             MODE[mode], page, g_locked, screen_off ? "off" : dimmed ? "dimmed" : "on", st_confirm || ti_purpose, crit_active);
+    if (!strcmp(st, last)) return;
+    snprintf(last, sizeof last, "%s", st);
+    const char *d = getenv("XDG_RUNTIME_DIR");
+    char p[300], t[310];
+    snprintf(p, sizeof p, "%s/cardputerzero-launcher.status", d && *d ? d : "/tmp");
+    snprintf(t, sizeof t, "%s.tmp", p);
+    FILE *f = fopen(t, "w");
+    if (!f) return;
+    fputs(st, f);
+    if (!fclose(f)) rename(t, p);
+}
+
 static void render_crit(long long now)
 {
     gfx_clear(0x140608);
@@ -1074,6 +1106,7 @@ static void render_crit(long long now)
 
 static void render(long long now)
 {
+    write_status(NULL);
     if (crit_active) { render_crit(now); fb_present(); return; }
     if (mode == M_SETTINGS && st_preview == I_LOCKPIC) { render_lock(); fb_present(); return; }
     if (g_locked) { render_lock(); fb_present(); return; }
@@ -1319,7 +1352,9 @@ static void launch(int idx)
     fb_present();
     long long t0 = now_ms();
     int esc_down = 0;
+    write_status(a->id);
     int rc = run_app(a, &esc_down);
+    write_status(NULL);
     if (g_quit) return;
     if (fb_open()) { fprintf(stderr, "cardputerzero-launcher: framebuffer lost\n"); g_quit = 1; return; }
     if (esc_down) {
@@ -2043,6 +2078,12 @@ int main(int argc, char **argv)
         int min = localtime(&t)->tm_min;
         if (min != last_min) { last_min = min; dirty = 1; }
         if (now >= batt_next) { int p = batt_pct, c = batt_chg; read_battery(); dirty |= p != batt_pct || c != batt_chg; }
+        {   // self-check: a lock screen that stays lit longer than intended is logged once
+            static int lit_logged;
+            if (g_locked && !screen_off && !dimmed && !crit_active && now > lock_vis_until + 3000) {
+                if (!lit_logged) { lit_logged = 1; LOGS("CHECK: lock screen still lit %lld ms after its time", now - lock_vis_until); }
+            } else lit_logged = 0;
+        }
         if (!crit_active && batt_critical()) {   // empty battery: wake up and count down
             crit_active = 1; crit_until = now + CRIT_MS; last_input = now;
             LOGS("battery %d %% on battery: power off in %d s unless a key is pressed", batt_pct, CRIT_MS / 1000);
@@ -2164,6 +2205,7 @@ int main(int argc, char **argv)
                 if (ev.code == KEY_TAB) lock_armed = 1;
                 else if (lock_armed && (ev.code == KEY_ENTER || ev.code == KEY_KPENTER || ev.code == KEY_OK)) {
                     g_locked = 0; lock_armed = 0;
+                    LOGS("unlocked");
                     swallow = ev.code;   // its release and repeats must not reach the grid
                     play_sound("unlock.mp3");
                     last_input = now_ms();
