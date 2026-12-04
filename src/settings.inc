@@ -29,7 +29,7 @@ enum {
     I_BT_POWER, I_BT_DISC, I_BT_NAME, I_BT_NAMED, I_BT_DEV, I_BT_REMOVE, I_BT_SCAN, I_BT_RESET, I_BT_RESCAN, I_BT_PAIR, I_BT_AGENT
 };
 typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
-static srow_t st_rows[80];
+static srow_t st_rows[600];   // Visibility and Categories list every app
 static int st_n, st_page, st_sel, st_top, st_stack[8], st_stack_sel[8], st_stack_id[8], st_depth;
 static int st_confirm = 0, st_confirm_sel, st_preview, st_confirm_arg;   // confirm: row id waiting for "Ja"
 static char st_confirm_buf[160];
@@ -490,7 +490,7 @@ static void bt_agent_show(void)   // BlueZ asks (or stopped asking): show or clo
     last_input = now_ms();
     if (screen_off || dimmed) display_on();
     if (mode != M_SETTINGS) { open_settings(P_MAIN); st_go(P_NET); st_go(P_BT); }
-    memset(ti_buf, 0, sizeof ti_buf);
+    explicit_bzero(ti_buf, sizeof ti_buf);
     ti_purpose = TI_NONE; st_confirm = 0; st_preview = 0;
     if (ag.kind == BA_PIN || ag.kind == BA_PASSKEY) { ti_purpose = TI_BTPIN; ti_show = 1; }
     else { st_confirm = I_BT_AGENT; st_confirm_sel = 0; st_confirm_opened = now_ms(); }
@@ -579,7 +579,6 @@ static int step_in(const int *opts, int n, int cur, int dir)
 
 static void st_change(srow_t *r, int dir)
 {
-    char m[120];
     switch (r->id) {
     case I_BRIGHT: {
         int b = user_brightness() + dir * 10;
@@ -697,7 +696,6 @@ static void st_change(srow_t *r, int dir)
     case I_CAT: cfg_set_cat(&g_apps[r->arg], g_apps[r->arg].cat + dir); break;
     default: return;
     }
-    (void)m;
     cfg_save();
     build_view();
     build_settings();
@@ -755,7 +753,7 @@ static void st_run(int id)   // actions after confirmation (or without one)
         show_toast(nm_run(a, out, sizeof out, 15000) ? "Ethernet: error" : "Ethernet disconnected");
         build_settings(); break;
     }
-    case I_LOCKNOW: lock_now(0); break;
+    case I_LOCKNOW: lock_now(); break;
     case I_EXT5V: case I_GROVE5V: {
         int on = id == I_EXT5V ? sy.ext5v : sy.grove5v;
         if (led_set(id == I_EXT5V ? "ext_5v_out" : "grove_5v_out", !on)) show_toast("Not allowed (gpio group?)");
@@ -876,7 +874,7 @@ static void key_settings(int code, int repeat)
         size_t n = strlen(ti_buf);
         if (code == KEY_ESC) {
             if (ti_purpose == TI_BTPIN) bt_agent_answer(0, NULL);
-            memset(ti_buf, 0, sizeof ti_buf); ti_purpose = TI_NONE; su_pending = SU_NONE; return;
+            explicit_bzero(ti_buf, sizeof ti_buf); ti_purpose = TI_NONE; su_pending = SU_NONE; return;
         }
         if (code == KEY_TAB) { ti_show = !ti_show; return; }
         if (code == KEY_BACKSPACE) { if (n) ti_buf[n - 1] = 0; return; }
@@ -887,13 +885,13 @@ static void key_settings(int code, int repeat)
             if (p == TI_HSSID) {
                 if (!n) return;
                 snprintf(ti_ssid, sizeof ti_ssid, "%s", ti_buf);
-                memset(ti_buf, 0, sizeof ti_buf);
+                explicit_bzero(ti_buf, sizeof ti_buf);
                 ti_purpose = TI_HPW; ti_show = 0;   // next: its password (empty = open network)
                 return;
             }
             char pw[64];
             snprintf(pw, sizeof pw, "%s", ti_buf);
-            memset(ti_buf, 0, sizeof ti_buf);
+            explicit_bzero(ti_buf, sizeof ti_buf);
             if (p == TI_BTNAME) {
                 if (n && bta.ok && !bt_load()) {
                     sd_bus_error err = {0};
@@ -904,14 +902,14 @@ static void key_settings(int code, int repeat)
                 }
                 return;
             }
-            if (p == TI_BTPIN) { bt_agent_answer(1, pw); memset(pw, 0, sizeof pw); return; }
+            if (p == TI_BTPIN) { bt_agent_answer(1, pw); explicit_bzero(pw, sizeof pw); return; }
             if (p == TI_SUDO) {
                 if (pw[0]) su_exec(pw); else ti_purpose = TI_SUDO;
-                memset(pw, 0, sizeof pw);
+                explicit_bzero(pw, sizeof pw);
                 return;
             }
             wifi_connect(ti_ssid, pw[0] ? pw : NULL, p == TI_HPW);
-            memset(pw, 0, sizeof pw);
+            explicit_bzero(pw, sizeof pw);
             return;
         }
         const char *c = key_char(code);

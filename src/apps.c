@@ -711,7 +711,10 @@ void cfg_save(void)
             put_str(f, g_apps[i].id); fprintf(f, ": %lld", g_apps[i].last_used);
         }
     fprintf(f, "%s}\n}\n", first ? "" : "\n  ");
-    if (fclose(f) == 0) rename(tmp, path);
+    // only replace the old file with a complete new one (full SD card, power loss while writing)
+    int ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fclose(f) == 0 && ok) rename(tmp, path);
+    else { unlink(tmp); fprintf(stderr, "launcher: config not saved (%s)\n", strerror(errno)); }
 }
 
 void cfg_set_cat(app_t *a, int cat) { a->cat = (cat + CAT_N) % CAT_N; cfg_save(); }

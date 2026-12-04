@@ -1,5 +1,6 @@
 // Debian package lookups and removal for "Deinstallieren …". Nothing goes through a shell: every
 // command runs via execv with a fixed argument array, and package names are checked first.
+#define _GNU_SOURCE   // pipe2
 #include "launcher.h"
 #include <ctype.h>
 #include <errno.h>
@@ -27,16 +28,17 @@ int pkg_name_ok(const char *s)   // Debian policy: [a-z0-9][a-z0-9.+-]+
 }
 
 // Run argv, optionally feeding `input` on stdin; collect stdout+stderr into out. Returns the exit
-// code, or -1 on failure / timeout (the child is killed after timeout_ms).
-int run_cmd(char *const argv[], const char *input, char *out, size_t cap, int timeout_ms)
+// code, or -1 on failure / timeout. On timeout the child is killed, unless keep_running is set:
+// then it is left alone (the main loop reaps it) - for dpkg, which must not be stopped half way.
+int run_cmd_ex(char *const argv[], const char *input, char *out, size_t cap, int timeout_ms, int keep_running)
 {
     int in[2], o[2];
-    if (pipe(in) || pipe(o)) return -1;
+    if (pipe2(in, O_CLOEXEC)) return -1;
+    if (pipe2(o, O_CLOEXEC)) { close(in[0]); close(in[1]); return -1; }
     pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
+    if (pid < 0) { close(in[0]); close(in[1]); close(o[0]); close(o[1]); return -1; }
+    if (pid == 0) {   // dup2 clears close-on-exec on 0, 1 and 2; everything else closes at exec
         dup2(in[0], 0); dup2(o[1], 1); dup2(o[1], 2);
-        close(in[0]); close(in[1]); close(o[0]); close(o[1]);
         setenv("LC_ALL", "C", 1);
         setenv("DEBIAN_FRONTEND", "noninteractive", 1);
         execv(argv[0], argv);
@@ -61,8 +63,7 @@ int run_cmd(char *const argv[], const char *input, char *out, size_t cap, int ti
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
         if ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000 > timeout_ms) {
-            kill(pid, SIGKILL);
-            waitpid(pid, &status, 0);
+            if (!keep_running) { kill(pid, SIGKILL); waitpid(pid, &status, 0); }
             close(o[0]);
             return -1;
         }
@@ -70,6 +71,11 @@ int run_cmd(char *const argv[], const char *input, char *out, size_t cap, int ti
     }
     close(o[0]);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+int run_cmd(char *const argv[], const char *input, char *out, size_t cap, int timeout_ms)
+{
+    return run_cmd_ex(argv, input, out, cap, timeout_ms, 0);
 }
 
 // Which package installed this file? 0 and pkg on success.
@@ -118,7 +124,7 @@ int pkg_remove(const char *pkg, const char *password, char *msg, size_t cap)
     int rc;
     if (!password) {
         char *argv[] = {(char *)sudo_bin(), "-n", "--", "/usr/bin/dpkg", "-r", (char *)pkg, NULL};
-        rc = run_cmd(argv, NULL, out, sizeof out, 180000);
+        rc = run_cmd_ex(argv, NULL, out, sizeof out, 600000, 1);   // dpkg must not be killed half way
         if (rc != 0 && (strstr(out, "password is required") || strstr(out, "a terminal is required"))) {
             snprintf(msg, cap, "Password required");
             return 1;
@@ -127,8 +133,8 @@ int pkg_remove(const char *pkg, const char *password, char *msg, size_t cap)
         char in[160];
         snprintf(in, sizeof in, "%s\n", password);
         char *argv[] = {(char *)sudo_bin(), "-S", "-p", "", "--", "/usr/bin/dpkg", "-r", (char *)pkg, NULL};
-        rc = run_cmd(argv, in, out, sizeof out, 180000);
-        memset(in, 0, sizeof in);
+        rc = run_cmd_ex(argv, in, out, sizeof out, 600000, 1);
+        explicit_bzero(in, sizeof in);
         if (rc != 0 && (strstr(out, "incorrect password") || strstr(out, "Sorry, try again") ||
                         strstr(out, "no password was provided"))) {
             snprintf(msg, cap, "Wrong password");
@@ -139,7 +145,7 @@ int pkg_remove(const char *pkg, const char *password, char *msg, size_t cap)
     // last non-empty line of the output as the reason
     char *last = NULL;
     for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) if (*l) last = l;
-    snprintf(msg, cap, "%s", rc < 0 ? "timed out" : last ? last : "dpkg reported an error");
+    snprintf(msg, cap, "%s", rc < 0 ? "still running in the background" : last ? last : "dpkg reported an error");
     return -1;
 }
 
@@ -159,7 +165,7 @@ int sudo_cmd(const char *const cmd[], const char *password, char *out, size_t ca
     char in[160] = "";
     if (password) snprintf(in, sizeof in, "%s\n", password);
     int rc = run_cmd(argv, password ? in : NULL, out, cap, timeout_ms);
-    memset(in, 0, sizeof in);
+    explicit_bzero(in, sizeof in);
     if (rc != 0 && !password && (strstr(out, "password is required") || strstr(out, "a terminal is required"))) return SUDO_NEED_PW;
     if (rc != 0 && password && (strstr(out, "incorrect password") || strstr(out, "Sorry, try again") ||
                                 strstr(out, "no password was provided"))) return SUDO_BAD_PW;

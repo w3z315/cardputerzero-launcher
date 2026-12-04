@@ -139,7 +139,7 @@ static int nm_connect(const char *ssid, const char *pw, int hidden, char *msg, s
             char line[160];
             int n = snprintf(line, sizeof line, "802-11-wireless-security.psk:%s\n", pw);
             ssize_t w = write(fd, line, (size_t)n);
-            memset(line, 0, sizeof line);
+            explicit_bzero(line, sizeof line);
             close(fd);
             if (w != n) { unlink(file); snprintf(msg, cap, "Cannot write password file"); return -1; }
         }

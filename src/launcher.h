@@ -147,7 +147,8 @@ int screenshot_save(const uint16_t *px, char *out, size_t cap);
 // ---- pkg.c: Debian packages (uninstall) ----
 typedef struct { char name[64], version[64]; long size_kb; int essential; char desktops[8][64]; int ndesktops; } pkg_info_t;
 int pkg_name_ok(const char *s);
-int run_cmd(char *const argv[], const char *input, char *out, size_t cap, int timeout_ms);   // execv, no shell
+int run_cmd(char *const argv[], const char *input, char *out, size_t cap, int timeout_ms);
+int run_cmd_ex(char *const argv[], const char *input, char *out, size_t cap, int timeout_ms, int keep_running);   // execv, no shell
 int pkg_of_file(const char *path, char *pkg, size_t cap);
 int pkg_info(const char *pkg, pkg_info_t *pi);
 int pkg_remove(const char *pkg, const char *password, char *msg, size_t cap);
