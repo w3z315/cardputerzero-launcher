@@ -1906,7 +1906,7 @@ static int hint_check(void)
         if (pg != P_MAIN) st_go(pg);
         for (st_sel = 0; st_sel < st_n; st_sel++) {
             srow_t *r = &st_rows[st_sel];
-            if (r->type == SR_HEAD || r->type == SR_INFO) continue;
+            if (r->type == SR_HEAD || r->type == SR_INFO || r->type == SR_TEXT) continue;
             render(now_ms());
             snprintf(name, sizeof name, "settings %s: %s", PAGE_TITLE[pg], r->label);
             bad += hint_need(name, r->type == SR_VALUE ? st_val : st_pg);

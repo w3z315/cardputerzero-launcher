@@ -174,7 +174,7 @@ static int upd_status(char *txt, size_t cap)
 }
 
 // ---- read without rights: date/time settings, 5 V outputs ----
-static struct { int ok, ntp, ntp_sync, ext5v, grove5v; char tz[48]; } sy;
+static struct { int ok, ntp, ntp_sync, ext5v, grove5v, adb_active, adb_enabled; char tz[48]; } sy;
 
 static int led_get(const char *name)
 {
@@ -196,6 +196,11 @@ static int led_set(const char *name, int on)   // the nodes are root:gpio 0664 o
 static void sys_refresh(void)
 {
     char out[512];
+    const char *a1[] = {"is-active", "adbd.service", NULL}, *a2[] = {"is-enabled", "adbd.service", NULL};
+    sys_run("systemctl", a1, out, sizeof out, 5000);
+    sy.adb_active = !strncmp(out, "active", 6);
+    sys_run("systemctl", a2, out, sizeof out, 5000);
+    sy.adb_enabled = !strncmp(out, "enabled", 7);
     const char *a[] = {"show", "-p", "NTP", "-p", "NTPSynchronized", "-p", "Timezone", NULL};
     sy.ntp = sy.ntp_sync = -1;
     sy.tz[0] = 0;
@@ -211,10 +216,10 @@ static void sys_refresh(void)
 }
 
 // ---- root actions: sudo, the password is asked only when there are no cached credentials ----
-enum { SU_NONE, SU_NTP_ON, SU_NTP_OFF, SU_SETTIME };
+enum { SU_NONE, SU_NTP_ON, SU_NTP_OFF, SU_SETTIME, SU_ADB_ON, SU_ADB_OFF };
 static int su_pending;
 static struct tm st_tm;   // the time being set on P_TIME
-static const char *const SU_WHAT[] = {"", "Network time on", "Network time off", "Set the time"};
+static const char *const SU_WHAT[] = {"", "Network time on", "Network time off", "Set the time", "ADB on", "ADB off"};
 static int st_back(void);
 
 static void su_exec(const char *pw)
@@ -227,10 +232,13 @@ static void su_exec(const char *pw)
     case SU_SETTIME:   // timedated also writes the RTC
         strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:00", &st_tm);
         cmd[0] = tdc; cmd[1] = "set-time"; cmd[2] = ts; break;
+    case SU_ADB_ON: case SU_ADB_OFF:   // APPLaunch's helper: gadget, drop-in, service, config.txt
+        cmd[0] = "/usr/share/APPLaunch/adb/cardputer-adb"; cmd[1] = "set"; cmd[2] = su_pending == SU_ADB_ON ? "1" : "0"; break;
     default: return;
     }
-    st_busy(pw ? "Checking password …" : "One moment …");
-    int rc = sudo_cmd(cmd, pw, out, sizeof out, 30000);
+    int adb = su_pending == SU_ADB_ON || su_pending == SU_ADB_OFF;
+    st_busy(adb ? "Switching ADB …" : pw ? "Checking password …" : "One moment …");
+    int rc = sudo_cmd(cmd, pw, out, sizeof out, adb ? 300000 : 30000);
     if (rc == SUDO_NEED_PW && !pw) {   // ask; the dialog says what it is for
         ti_purpose = TI_SUDO; ti_buf[0] = 0; ti_show = 0;
         snprintf(ti_ssid, sizeof ti_ssid, "%s", SU_WHAT[su_pending]);
@@ -242,9 +250,11 @@ static void su_exec(const char *pw)
         return;
     }
     if (rc == 0) {
-        if (su_pending == SU_SETTIME) { show_toast("Time set"); su_pending = SU_NONE; sys_refresh(); st_back(); return; }
-        show_toast(SU_WHAT[su_pending]);
-    } else {
+        if (adb && strstr(out, "reboot")) show_toast(su_pending == SU_ADB_ON ? "ADB on · after a restart" : "ADB off · USB hub after a restart");
+        else if (su_pending == SU_SETTIME) { show_toast("Time set"); su_pending = SU_NONE; sys_refresh(); st_back(); return; }
+        else show_toast(SU_WHAT[su_pending]);
+    } else if (adb && rc == 11) show_toast("ADB: no computer paired");
+    else {
         char *last = NULL;
         for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) if (*l) last = l;
         char m[120];

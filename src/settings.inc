@@ -13,16 +13,16 @@ static void render(long long now);
 static void st_run(int id);
 static const char *key_char(int code);
 
-enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO };
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_N };
+enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO, SR_TEXT };   // TEXT: a line of a paragraph
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_ADBINFO, P_N };
 static const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
                                             "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
-                                            "Saved networks", "System", "Updates", "Set the time"};
+                                            "Saved networks", "System", "Updates", "Set the time", "ADB"};
 enum {
     I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
     I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
     I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH,
-    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN
+    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN, I_ADB
 };
 typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
 static srow_t st_rows[80];
@@ -49,6 +49,23 @@ static void st_add(int type, int id, int arg, const char *label, const char *val
     r->type = type; r->id = id; r->arg = arg;
     snprintf(r->label, sizeof r->label, "%s", label);
     snprintf(r->value, sizeof r->value, "%s", value ? value : "");
+}
+
+static void st_para(const char *txt)   // a paragraph as text rows, wrapped to the list width
+{
+    char line[200] = "", word[96];
+    const char *p = txt;
+    while (*p) {
+        size_t n = strcspn(p, " ");
+        snprintf(word, sizeof word, "%.*s", (int)(n < sizeof word ? n : sizeof word - 1), p);
+        char t[300];
+        snprintf(t, sizeof t, "%s%s%s", line, line[0] ? " " : "", word);
+        if (line[0] && gfx_text_w(F_SMALL, t) > 296) { st_add(SR_TEXT, I_NONE, 0, line, NULL); snprintf(line, sizeof line, "%s", word); }
+        else snprintf(line, sizeof line, "%s", t);
+        p += n;
+        while (*p == ' ') p++;
+    }
+    if (line[0]) st_add(SR_TEXT, I_NONE, 0, line, NULL);
 }
 
 static void read_line(const char *path, char *out, size_t cap)
@@ -240,6 +257,9 @@ static void build_settings(void)
         st_add(SR_HEAD, I_NONE, 0, "Ports", NULL);
         st_add(SR_VALUE, I_EXT5V, 0, "5 V on the EXT port", sy.ext5v < 0 ? "–" : sy.ext5v ? "on" : "off");
         st_add(SR_VALUE, I_GROVE5V, 0, "5 V on the Grove port", sy.grove5v < 0 ? "–" : sy.grove5v ? "on" : "off");
+        st_add(SR_HEAD, I_NONE, 0, "Developer", NULL);
+        st_add(SR_VALUE, I_ADB, 0, "ADB over USB", sy.adb_active ? "on" : sy.adb_enabled ? "on · after a restart" : "off");
+        st_add(SR_PAGE, I_PAGE, P_ADBINFO, "What is ADB?", "risk");
         st_add(SR_HEAD, I_NONE, 0, "Device", NULL);
         st_add(SR_ACTION, I_REBOOT, 0, "Restart …", "");
         st_add(SR_ACTION, I_POWEROFF, 0, "Power off …", "");
@@ -274,6 +294,17 @@ static void build_settings(void)
         for (int i = 0; i < 5; i++) { snprintf(v, sizeof v, i ? "%02d" : "%d", val[i]); st_add(SR_VALUE, I_TSET, i, L[i], v); }
         strftime(v, sizeof v, "%Y-%m-%d %H:%M", &st_tm);
         st_add(SR_ACTION, I_TAPPLY, 0, "Apply …", v);
+        break;
+    }
+    case P_ADBINFO: {
+        st_para("ADB (Android Debug Bridge) gives a computer on the USB-C2 port a root shell on the CardputerZero. It is meant for development.");
+        st_para("ADB is only reachable while the USB switch is set to Slave. In Host mode (USB-A, Ethernet, caps) it is not.");
+        struct stat ks;
+        char kp[300];
+        if (!stat(sys_path("/adb_keys", kp, sizeof kp), &ks))   // root-only file, but its size is visible
+            st_para(ks.st_size == 0 ? "The list of allowed computers (/adb_keys) is empty. Whether an unknown computer then gets in without approval has not been checked."
+                                    : "/adb_keys lists allowed computers.");
+        st_para("Recommendation: keep ADB off and turn it on only when you need it.");
         break;
     }
     case P_INFO: {
@@ -477,7 +508,7 @@ static void st_change(srow_t *r, int dir)
         if (nw_info.wifi_on) { st_confirm = I_WIFI_ON; st_confirm_sel = 0; st_confirm_opened = now_ms(); return; }
         st_run(I_WIFI_ON);
         return;
-    case I_NTP: case I_EXT5V: case I_GROVE5V:   // ask first, both ways
+    case I_NTP: case I_EXT5V: case I_GROVE5V: case I_ADB:   // ask first, both ways
         if ((r->id == I_EXT5V && sy.ext5v < 0) || (r->id == I_GROVE5V && sy.grove5v < 0) || (r->id == I_NTP && sy.ntp < 0)) {
             show_toast("Not available"); return;
         }
@@ -607,6 +638,7 @@ static void st_run(int id)   // actions after confirmation (or without one)
         sys_refresh(); build_settings(); break;
     }
     case I_NTP: su_start(sy.ntp ? SU_NTP_OFF : SU_NTP_ON); break;
+    case I_ADB: su_start(sy.adb_active || sy.adb_enabled ? SU_ADB_OFF : SU_ADB_ON); break;
     case I_TAPPLY: su_start(SU_SETTIME); break;
     case I_UPD_CHECK: upd_check(); build_settings(); break;
     case I_UPD_RUN: {   // polkit lets members of "sudo" start this unit without a password
@@ -644,6 +676,7 @@ static const char *confirm_text(int id)
     case I_EXT5V: return sy.ext5v ? "Turn off 5 V on the EXT port?\nA connected cap loses power." : "Turn on 5 V on the EXT port?\nOnly with a matching cap or device.";
     case I_GROVE5V: return sy.grove5v ? "Turn off 5 V on the Grove port?\nA Grove device loses power." : "Turn on 5 V on the Grove port?\nOnly with a matching Grove device.";
     case I_UPD_RUN: snprintf(st_confirm_buf, sizeof st_confirm_buf, "Update %d app%s?\nRuns in the background, takes minutes.", upd_newer, upd_newer == 1 ? "" : "s"); return st_confirm_buf;
+    case I_ADB: return sy.adb_active || sy.adb_enabled ? "Turn ADB off?\nNeeds the sudo password." : "Turn ADB on?\nRoot shell over USB-C2 · sudo password";
     case I_REBOOT: return "Restart?\nRunning apps are closed.";
     case I_POWEROFF: return "Power off?\nRunning apps are closed.";
     case I_TAPPLY: strftime(st_confirm_buf, sizeof st_confirm_buf, "Set the time to %Y-%m-%d %H:%M?\nNeeds the sudo password.", &st_tm); return st_confirm_buf;
@@ -777,6 +810,7 @@ static void draw_settings(void)
             gfx_rrect(4, y, SCR_W - 8, 15, 5, C_SEL_BG);
             gfx_rrect_stroke(4, y, SCR_W - 8, 15, 5, 1.5f, C_ACCENT);
         }
+        if (r->type == SR_TEXT) { gfx_text_fit(F_SMALL, 12, y + 11, r->label, 300, C_TEXT); continue; }
         char val[110];
         uint32_t vc = r->type == SR_INFO ? C_TEXT : C_MUTED;
         if (r->type == SR_PAGE) snprintf(val, sizeof val, "%s ›", r->value);
@@ -865,7 +899,7 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH},
     {"System", P_SYSTEM, I_NONE}, {"Updates", P_UPDATES, I_UPD_CHECK}, {"Date and time", P_SYSTEM, I_NTP}, {"Network time (NTP)", P_SYSTEM, I_NTP},
     {"5 V on the EXT port", P_SYSTEM, I_EXT5V}, {"5 V on the Grove port", P_SYSTEM, I_GROVE5V},
-    {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
+    {"ADB over USB", P_SYSTEM, I_ADB}, {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
 #define NST_SEARCH ((int)(sizeof ST_SEARCH / sizeof *ST_SEARCH))
 
 static void open_setting_hit(int k)
@@ -874,7 +908,7 @@ static void open_setting_hit(int k)
     int page = ST_SEARCH[k].page;
     if (page != P_MAIN) {
         int parent = page == P_FAVS || page == P_HIDDEN || page == P_CATS ? P_APPS : page == P_WIFI || page == P_SAVED ? P_NET
-                   : page == P_TIME || page == P_UPDATES ? P_SYSTEM : P_MAIN;
+                   : page == P_TIME || page == P_UPDATES || page == P_ADBINFO ? P_SYSTEM : P_MAIN;
         if (parent != P_MAIN) { st_go(parent); }
         st_go(page);
     }
