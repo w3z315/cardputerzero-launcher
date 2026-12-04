@@ -4,6 +4,7 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+- Display changes (dimmed, locked, off, on, unlocked) are logged with the time, and a lock screen that stays lit too long is logged as `CHECK:`. The launcher writes its state to `$XDG_RUNTIME_DIR/cardputerzero-launcher.status` for scripts.
 - The "Old launcher" tile is hidden by default now that Settings cover APPLaunch's settings (Settings → Apps → Visibility brings it back; Settings → More → "Open old launcher" stays). Apps with `Terminal=true` are dimmed and marked `>_`, and starting one explains that it needs APPLaunch. Info shows the user name.
 - Settings → More → Licences, and the package installs the licence texts under `/usr/share/doc/cardputerzero-launcher/`.
 - Power off on an empty battery: at 3 % (adjustable in Settings → System, or never) and on battery, a 30-second countdown that any key cancels, also while locked, dark or with an app running. Settings → Info shows the battery state, current and power.

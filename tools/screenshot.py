@@ -187,7 +187,7 @@ class Sim:
         env.update(HOME=home, LAUNCHER_FB=self.fb, LAUNCHER_KBD=self.kbd, LAUNCHER_ROOT=root,
                    LAUNCHER_BACKLIGHT=bl, LAUNCHER_SIM_BATTERY=str(battery),
                    LAUNCHER_NMCLI="/bin/true", LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY=os.path.join(fakebin, "dpkg-query"),
-                   LAUNCHER_FAKEBIN=fakebin, LAUNCHER_SYSROOT=sysroot)
+                   LAUNCHER_FAKEBIN=fakebin, LAUNCHER_SYSROOT=sysroot, XDG_RUNTIME_DIR=tmp)
         self.log = open(os.path.join(tmp, "launcher.log"), "w")
         cmd = [binary]
         if clock:   # libfaketime: a fixed wall clock for reproducible PNGs; timers keep real time
