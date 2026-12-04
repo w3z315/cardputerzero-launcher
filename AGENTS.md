@@ -16,7 +16,8 @@ HOME=$(mktemp -d) LAUNCHER_ROOT=/tmp/demo build/cardputerzero-launcher --layout-
 HOME=$(mktemp -d) LAUNCHER_ROOT=/tmp/demo build/cardputerzero-launcher --hint-check
 tools/screenshot.py out.png [keys…]     # render a screen in the simulator
 tools/screen-tour.sh DIR [binary]       # the standard ~20 screens
-./build.sh <version>                    # arm64 .deb via Docker/Podman
+./build.sh [version]                    # arm64 .deb via Docker/Podman (version from src/main.c)
+make cross                              # arm64 binary only, with aarch64-linux-gnu-gcc
 ```
 
 All of these run on a Linux PC without a device. Run the first four before you say you are done.

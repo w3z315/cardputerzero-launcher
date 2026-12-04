@@ -21,7 +21,7 @@ make                                  # build/cardputerzero-launcher for your PC
 tools/screenshot.py /tmp/home.png     # render the home screen, no device needed
 ```
 
-To build the arm64 package you need Docker or Podman (`./build.sh 0.5.1`), or a CardputerZero with `gcc` and `make` (`make deb VERSION=0.5.1`).
+To build the arm64 package you need Docker or Podman (`./build.sh`), or a CardputerZero with `gcc` and `make` (`make deb`). Both take the version from `src/main.c`; `./build.sh 0.6.0` or `make deb VERSION=0.6.0` override it.
 
 ## How the code is laid out
 
