@@ -272,6 +272,17 @@ static void su_start(int what)
     su_exec(NULL);
 }
 
+// power off for an empty battery (main loop): logind via systemctl, no root
+static int batt_poweroff(void)
+{
+    char out[256];
+    const char *a[] = {"poweroff", NULL};
+    gfx_clear(0x000000);
+    gfx_text_center(F_BOLD, SCR_W / 2, 90, "Powering off …", C_TEXT);
+    fb_present();
+    return sys_run("systemctl", a, out, sizeof out, 20000) ? -1 : 0;
+}
+
 static void fmt_now(char *out, size_t cap)
 {
     static const char *const WD[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};

@@ -8,6 +8,7 @@
 #include <arpa/inet.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
+#include <math.h>
 #include "net.inc"
 static void render(long long now);
 static void st_run(int id);
@@ -23,7 +24,7 @@ enum {
     I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
     I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
     I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH,
-    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN, I_ADB,
+    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN, I_ADB, I_BATTOFF,
     I_BT_POWER, I_BT_DISC, I_BT_NAME, I_BT_NAMED, I_BT_DEV, I_BT_REMOVE, I_BT_SCAN, I_BT_RESET, I_BT_RESCAN, I_BT_PAIR, I_BT_AGENT
 };
 typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
@@ -317,6 +318,9 @@ static void build_settings(void)
         st_add(SR_HEAD, I_NONE, 0, "Developer", NULL);
         st_add(SR_VALUE, I_ADB, 0, "ADB over USB", sy.adb_active ? "on" : sy.adb_enabled ? "on · after a restart" : "off");
         st_add(SR_PAGE, I_PAGE, P_ADBINFO, "What is ADB?", "risk");
+        st_add(SR_HEAD, I_NONE, 0, "Battery", NULL);
+        if (batt_off_pct() > 0) snprintf(v, sizeof v, "at %d %%", batt_off_pct()); else snprintf(v, sizeof v, "never");
+        st_add(SR_VALUE, I_BATTOFF, 0, "Power off when empty", v);
         st_add(SR_HEAD, I_NONE, 0, "Device", NULL);
         st_add(SR_ACTION, I_REBOOT, 0, "Restart …", "");
         st_add(SR_ACTION, I_POWEROFF, 0, "Power off …", "");
@@ -382,8 +386,16 @@ static void build_settings(void)
         snprintf(v, sizeof v, "%d h %02d min", (int)up / 3600, ((int)up / 60) % 60);
         st_add(SR_INFO, I_NONE, 0, "Uptime", v);
         st_add(SR_HEAD, I_NONE, 0, "Battery", NULL);
+        read_battery();
         snprintf(v, sizeof v, "%d %%%s", batt_pct, batt_chg ? " · charging" : "");
         st_add(SR_INFO, I_NONE, 0, "Charge", batt_pct >= 0 ? v : "–");
+        const char *bs = !strncmp(batt_status, "Discharging", 11) ? "on battery" : !strncmp(batt_status, "Charging", 8) ? "charging"
+                       : !strncmp(batt_status, "Full", 4) ? "full, on USB" : !strncmp(batt_status, "Not charging", 12) ? "on USB, not charging" : batt_status;
+        st_add(SR_INFO, I_NONE, 0, "State", bs[0] ? bs : "–");
+        if (batt_ua) snprintf(v, sizeof v, "%+ld mA", batt_ua / 1000); else snprintf(v, sizeof v, "–");   // 0 on USB
+        st_add(SR_INFO, I_NONE, 0, "Current", v);
+        if (batt_ua && batt_uv) snprintf(v, sizeof v, "%.2f W", fabs(batt_ua / 1e6 * batt_uv / 1e6)); else snprintf(v, sizeof v, "–");
+        st_add(SR_INFO, I_NONE, 0, "Power", v);
         DIR *d = opendir("/sys/class/power_supply");
         struct dirent *e;
         while (d && (e = readdir(d))) {
@@ -603,6 +615,7 @@ static void st_change(srow_t *r, int dir)
         st_confirm = r->id; st_confirm_sel = 0; st_confirm_opened = now_ms();
         return;
     case I_BT_NAMED: g_cfg.bt_named_only = !bt_named_only(); break;
+    case I_BATTOFF: { static const int o[] = {0, 2, 3, 5, 8, 10}; g_cfg.batt_off = step_in(o, 6, batt_off_pct(), dir); break; }
     case I_NTP: case I_EXT5V: case I_GROVE5V: case I_ADB:   // ask first, both ways
         if ((r->id == I_EXT5V && sy.ext5v < 0) || (r->id == I_GROVE5V && sy.grove5v < 0) || (r->id == I_NTP && sy.ntp < 0)) {
             show_toast("Not available"); return;
@@ -1085,7 +1098,7 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"Scan Wi-Fi networks", P_WIFI, I_RESCAN}, {"Saved networks", P_SAVED, I_NONE}, {"Ethernet", P_NET, I_ETH},
     {"System", P_SYSTEM, I_NONE}, {"Updates", P_UPDATES, I_UPD_CHECK}, {"Date and time", P_SYSTEM, I_NTP}, {"Network time (NTP)", P_SYSTEM, I_NTP},
     {"5 V on the EXT port", P_SYSTEM, I_EXT5V}, {"5 V on the Grove port", P_SYSTEM, I_GROVE5V},
-    {"ADB over USB", P_SYSTEM, I_ADB}, {"Bluetooth", P_BT, I_BT_POWER}, {"Pair Bluetooth devices", P_BT, I_BT_SCAN}, {"Bluetooth name", P_BT, I_BT_NAME}, {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
+    {"ADB over USB", P_SYSTEM, I_ADB}, {"Bluetooth", P_BT, I_BT_POWER}, {"Pair Bluetooth devices", P_BT, I_BT_SCAN}, {"Bluetooth name", P_BT, I_BT_NAME}, {"Power off when empty", P_SYSTEM, I_BATTOFF}, {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
 #define NST_SEARCH ((int)(sizeof ST_SEARCH / sizeof *ST_SEARCH))
 
 static void open_setting_hit(int k)

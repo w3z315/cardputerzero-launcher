@@ -4,6 +4,7 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+- Power off on an empty battery: at 3 % (adjustable in Settings → System, or never) and on battery, a 30-second countdown that any key cancels, also while locked, dark or with an app running. Settings → Info shows the battery state, current and power.
 - Settings → Network → Bluetooth: on/off, device name, visibility, paired devices (connect, disconnect, remove), search and pair with PIN or code confirmation. Every radio change asks first.
 - Settings → System: switch ADB over USB on and off (sudo password), with a page that explains what ADB opens up.
 - Settings → System → Updates: checks the preinstalled apps against their GitHub releases, lists old → new before anything installs, and starts the stock updater (no password needed for members of the sudo group).

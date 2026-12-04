@@ -266,31 +266,59 @@ static int fav_slot(int app)
 }
 
 // ---------------------------------------------------------------- status (battery, clock, display)
-static int batt_pct = -1, batt_chg, batt_warned;
+static int batt_pct = -1, batt_chg, batt_warned, batt_dis;   // batt_dis: status "Discharging" (on battery)
+static long batt_ua, batt_uv;   // current (µA, negative while discharging, 0 = unknown) and voltage (µV)
+static char batt_status[24];
 static long long batt_next;
 
+// one line per event on stderr (the journal when run as a service), with the time
+#define LOGS(...) do { time_t lt_ = time(NULL); char ts_[16]; strftime(ts_, sizeof ts_, "%H:%M:%S", localtime(&lt_)); \
+    fprintf(stderr, "launcher %s: ", ts_); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
+
+static void read_line_s(const char *path, char *out, size_t cap)
+{
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    if (!fgets(out, (int)cap, f)) out[0] = 0;
+    fclose(f);
+    out[strcspn(out, "\n")] = 0;
+}
+
+// LAUNCHER_SIM_BATTERY=N: N % on battery; otherwise the first power supply of type Battery
+// (BQ27220 on the CardputerZero), under LAUNCHER_SYSROOT if set. LAUNCHER_BATT_MS: read interval.
 static void read_battery(void)
 {
-    batt_next = now_ms() + 30000;
+    const char *iv = getenv("LAUNCHER_BATT_MS");
+    batt_next = now_ms() + (iv && atoi(iv) > 0 ? atoi(iv) : 30000);
     const char *sim = getenv("LAUNCHER_SIM_BATTERY");
-    if (sim) { batt_pct = atoi(sim); batt_chg = 0; }
+    if (sim) { batt_pct = atoi(sim); batt_chg = 0; batt_dis = 1; batt_ua = 0; batt_uv = 0; snprintf(batt_status, sizeof batt_status, "Discharging"); }
     else {
-        batt_pct = -1;
-        DIR *d = opendir("/sys/class/power_supply");
+        const char *root = getenv("LAUNCHER_SYSROOT");
+        char dir[300];
+        snprintf(dir, sizeof dir, "%s/sys/class/power_supply", root && *root ? root : "");
+        batt_pct = -1; batt_dis = 0; batt_ua = 0; batt_uv = 0; batt_status[0] = 0;
+        DIR *d = opendir(dir);
         struct dirent *e;
         while (d && (e = readdir(d))) {
             if (e->d_name[0] == '.') continue;
-            char p[300], buf[32] = "";
-            snprintf(p, sizeof p, "/sys/class/power_supply/%s/type", e->d_name);
-            FILE *f = fopen(p, "r");
-            if (!f) continue;
-            if (!fgets(buf, sizeof buf, f)) buf[0] = 0;
-            fclose(f);
+            char p[600], buf[32];
+            snprintf(p, sizeof p, "%s/%s/type", dir, e->d_name);
+            read_line_s(p, buf, sizeof buf);
             if (strncmp(buf, "Battery", 7)) continue;
-            snprintf(p, sizeof p, "/sys/class/power_supply/%s/capacity", e->d_name);
-            if ((f = fopen(p, "r"))) { if (fscanf(f, "%d", &batt_pct) != 1) batt_pct = -1; fclose(f); }
-            snprintf(p, sizeof p, "/sys/class/power_supply/%s/status", e->d_name);
-            if ((f = fopen(p, "r"))) { if (fgets(buf, sizeof buf, f)) batt_chg = !strncmp(buf, "Charging", 8) || !strncmp(buf, "Full", 4); fclose(f); }
+            snprintf(p, sizeof p, "%s/%s/capacity", dir, e->d_name);
+            read_line_s(p, buf, sizeof buf);
+            batt_pct = buf[0] ? atoi(buf) : -1;
+            snprintf(p, sizeof p, "%s/%s/status", dir, e->d_name);
+            read_line_s(p, batt_status, sizeof batt_status);
+            batt_chg = !strncmp(batt_status, "Charging", 8) || !strncmp(batt_status, "Full", 4);
+            batt_dis = !strncmp(batt_status, "Discharging", 11);   // on USB and full it says "Not charging"
+            snprintf(p, sizeof p, "%s/%s/current_now", dir, e->d_name);
+            read_line_s(p, buf, sizeof buf);
+            batt_ua = atol(buf);
+            snprintf(p, sizeof p, "%s/%s/voltage_now", dir, e->d_name);
+            read_line_s(p, buf, sizeof buf);
+            batt_uv = atol(buf);
             break;
         }
         if (d) closedir(d);
@@ -302,6 +330,19 @@ static void read_battery(void)
         batt_warned = 1;
     }
     if (batt_chg || batt_pct > 10) batt_warned = 0;
+}
+
+// Empty battery: at or below the threshold and on battery, a 30 s countdown, then power off. Any key
+// cancels it until the level drops further (or recovers above the threshold / the charger is in).
+#define CRIT_MS 30000
+static int crit_active, crit_cancel_pct = -1;
+static long long crit_until;
+static int batt_off_pct(void) { return g_cfg.batt_off < 0 ? 3 : g_cfg.batt_off; }   // 3 % as APPLaunch
+static int batt_critical(void)   // 1 when the countdown should run
+{
+    int thr = batt_off_pct();
+    if (!batt_dis || batt_pct < 0 || thr <= 0 || batt_pct > thr) { crit_cancel_pct = -1; return 0; }
+    return crit_cancel_pct < 0 || batt_pct < crit_cancel_pct;
 }
 
 // Display off after dark_time without keys, or TAB held; any key wakes it (and is not acted on).
@@ -1012,8 +1053,25 @@ static void launch(int idx);
 static void open_search(int slot);
 #include "settings.inc"
 
+static void render_crit(long long now)
+{
+    gfx_clear(0x140608);
+    char t[64];
+    snprintf(t, sizeof t, "Battery empty · %d %%", batt_pct);
+    gfx_text_center(F_TITLE, SCR_W / 2, 40, t, 0xFF6A5A);
+    long long left = (crit_until - now + 999) / 1000;
+    if (left < 0) left = 0;
+    snprintf(t, sizeof t, "%lld", left);
+    gfx_text_center(F_BIG, SCR_W / 2, 104, t, 0xFFFFFF);
+    gfx_text_center(F_TEXT, SCR_W / 2, 128, "seconds until power off", C_TEXT);
+    gfx_rrect(60, 140, 200, 22, 8, C_HEAD);
+    gfx_rrect_stroke(60, 140, 200, 22, 8, 1.5f, C_ACCENT);
+    gfx_text_center(F_BOLD, SCR_W / 2, 156, "Any key cancels", C_ACCENT);
+}
+
 static void render(long long now)
 {
+    if (crit_active) { render_crit(now); fb_present(); return; }
     if (mode == M_SETTINGS && st_preview == I_LOCKPIC) { render_lock(); fb_present(); return; }
     if (g_locked) { render_lock(); fb_present(); return; }
     if (g_has_wall) wall_blit(); else gfx_clear(C_BG);
@@ -1171,7 +1229,7 @@ static int run_app(app_t *a, int *esc_still_down)
     setpgid(pid, pid);
     kbd_open(0);
     int status = 0, leader_done = 0, esc_down = 0, hint_checked = 0;
-    long long t0 = now_ms(), term_at = 0, esc_since = 0, esc_term = 0;
+    long long t0 = now_ms(), term_at = 0, esc_since = 0, esc_term = 0, batt_kill = 0;
     s_bar_drawn = 0;
     for (;;) {
         int st;
@@ -1189,6 +1247,16 @@ static int run_app(app_t *a, int *esc_still_down)
         if (esc_since && !esc_term && t - esc_since >= 300) esc_bar((double)(t - esc_since) / ESC_HOLD_MS);
         if (esc_since && !esc_term && t - esc_since >= ESC_HOLD_MS) { esc_term = t; killpg(pid, SIGTERM); kill(pid, SIGTERM); }
         if (esc_term && t - esc_term >= 1000) { killpg(pid, SIGKILL); kill(pid, SIGKILL); }
+        // empty battery while the app runs: end it, the countdown follows in the launcher
+        if (t >= batt_next) {
+            read_battery();
+            if (!batt_kill && !esc_term && batt_critical()) {
+                batt_kill = t;
+                LOGS("battery %d %% while %s runs: ending the app for the power-off countdown", batt_pct, a->id);
+                killpg(pid, SIGTERM); kill(pid, SIGTERM);
+            }
+        }
+        if (batt_kill && t - batt_kill >= 2000) { killpg(pid, SIGKILL); kill(pid, SIGKILL); }
         // After 4 s, if the app has not drawn anything, say how to get out of it.
         if (!hint_checked && t - t0 >= 4000) {
             hint_checked = 1;
@@ -1972,6 +2040,26 @@ int main(int argc, char **argv)
         int min = localtime(&t)->tm_min;
         if (min != last_min) { last_min = min; dirty = 1; }
         if (now >= batt_next) { int p = batt_pct, c = batt_chg; read_battery(); dirty |= p != batt_pct || c != batt_chg; }
+        if (!crit_active && batt_critical()) {   // empty battery: wake up and count down
+            crit_active = 1; crit_until = now + CRIT_MS; last_input = now;
+            LOGS("battery %d %% on battery: power off in %d s unless a key is pressed", batt_pct, CRIT_MS / 1000);
+            if (screen_off) { screen_off = 0; render(now); screen_off = 1; }
+            display_on();
+            dirty = 1;
+        }
+        if (crit_active) {
+            if (!batt_dis || batt_pct > batt_off_pct()) { crit_active = 0; LOGS("battery: charging or above the threshold, no power off"); dirty = 1; }
+            else if (now >= crit_until) {
+                crit_active = 0;
+                LOGS("battery %d %%: powering off", batt_pct);
+                if (batt_poweroff()) { crit_cancel_pct = batt_pct; show_toast("Cannot power off – please charge"); }
+                dirty = 1;
+            } else {
+                static long long sec;
+                if (now / 1000 != sec) { sec = now / 1000; dirty = 1; }
+                if (batt_next > now + 5000) batt_next = now + 5000;   // notice the charger quickly
+            }
+        }
         static int toast_shown;
         if (toast_shown && now >= toast_until) { toast_shown = 0; dirty = 1; }
         if (now < toast_until && !toast_shown) { toast_shown = 1; dirty = 1; }
@@ -1983,11 +2071,11 @@ int main(int argc, char **argv)
         }
         // idle: dim after dark_time, then lock (auto) or go dark after dim_time;
         // the visible lock screen goes dark after 15 s
-        if (!screen_off && !dimmed && !g_locked && dark_ms > 0 && now - last_input >= dark_ms) display_dim();
+        if (!crit_active && !screen_off && !dimmed && !g_locked && dark_ms > 0 && now - last_input >= dark_ms) display_dim();
         if (dimmed && now - dim_since >= dim_ms) {
             if (lock_auto) { lock_now(0); dirty = 1; } else display_off();
         }
-        if (g_locked && !screen_off && !dimmed && now >= lock_vis_until) { lock_armed = 0; display_off(); }
+        if (g_locked && !screen_off && !dimmed && !crit_active && now >= lock_vis_until) { lock_armed = 0; display_off(); }
         // TAB held: hint with progress from 0.5 s, lock (or display off) at 3 s
         if (tab_down && !tab_held) {
             long long h = now - tab_down;
@@ -2039,6 +2127,14 @@ int main(int argc, char **argv)
         while (kbd_fd >= 0 && read(kbd_fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
             if (ev.type != EV_KEY) continue;
             last_input = now_ms();
+            if (crit_active) {   // any key cancels the power-off for this level
+                if (ev.value == 1) {
+                    crit_active = 0; crit_cancel_pct = batt_pct; swallow = ev.code; dirty = 1;
+                    LOGS("battery: power off cancelled by a key at %d %%", batt_pct);
+                    show_toast("Power off cancelled – please charge");
+                }
+                continue;
+            }
             if (ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) { g_shift = ev.value != 0; if (!screen_off) continue; }
             if (ev.code == KEY_TAB && ev.value == 0 && tab_held) { tab_down = 0; tab_held = 0; continue; }
             if (dimmed && !screen_off) {   // dimmed: any key only brightens again
