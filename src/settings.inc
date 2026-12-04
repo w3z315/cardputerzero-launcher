@@ -53,7 +53,7 @@ static void st_add(int type, int id, int arg, const char *label, const char *val
 
 static void st_para(const char *txt)   // a paragraph as text rows, wrapped to the list width
 {
-    char line[200] = "", word[96];
+    char line[300] = "", word[96];
     const char *p = txt;
     while (*p) {
         size_t n = strcspn(p, " ");
