@@ -4,6 +4,7 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+- Architecture & CI: replaced ad-hoc screen return state with a unified screen stack; hardened GitHub Actions with concurrency cancellation, `-Werror`, script linting (`sh -n`, `shellcheck`, `py_compile`), `.deb` content/architecture verification, and updated all repository docs (`README.md` with device hero render, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`).
 - Device control: new Quick controls panel (**D** in the grid, or via search) for Wi-Fi, Bluetooth, Flight mode, 5 V EXT/Grove, Mute, Lock and Power (restart / power off); compact status badges in the header (Wi-Fi signal, MUTE, BT, 5V, ADB).
 - Device keys everywhere: brightness (`fn+U/I`), volume (`fn+S/D`), mute (`fn+A`) and screenshots (`fn+J`, directly from `/dev/fb0`) now work while an app is running and on the lock screen, with a compact OSD bar.
 - Settings: PipeWire audio output (sink) switcher in Settings → Sound, time zone picker in Settings → System, estimated battery runtime in Settings → Info, and launcher release update check in Settings → System → Updates.
