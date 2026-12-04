@@ -84,7 +84,7 @@ int hint_check(void)
                 tab_page[t] = pg; tab_sel[t] = pos;
                 int a = view_at(pos);
                 if (a == V_BEYOND) continue;
-                mode = M_GRID;
+                screen_reset();
                 render(now_ms());
                 snprintf(name, sizeof name, "grid %s %s p%d slot %d", TAB_LABEL[t], SORT_KEY[so], pg + 1, (pos + 1) % 10);
                 int sugg = t == TAB_FAV && view_sugg[pg * 10 + pos];
@@ -92,16 +92,16 @@ int hint_check(void)
             }
     }
     static const char *const search_k[] = {"fn+F/X", "OK", "TAB", NULL};
-    mode = M_SEARCH; pick_slot = -1; snprintf(query, sizeof query, "lo"); run_search(); render(now_ms());
+    screen_reset(); screen_push(S_SEARCH); pick_slot = -1; snprintf(query, sizeof query, "lo"); run_search(); render(now_ms());
     bad += hint_need("search with hits", search_k);
     static const char *const search_none[] = {"⌫", "ESC", NULL};
     snprintf(query, sizeof query, "zzzzz"); run_search(); render(now_ms());
     bad += hint_need("search without hits", search_none);
     static const char *const menu_k[] = {"F/X", "OK", "ESC", NULL};
-    tab = TAB_ALL; build_view(); mode = M_GRID; open_menu(view[0], 0); render(now_ms());
+    tab = TAB_ALL; build_view(); screen_reset(); open_menu(view[0]); render(now_ms());
     bad += hint_need("App menu", menu_k);
     static const char *const help_k[] = {"Z/C", "ESC", NULL};
-    mode = M_HELP; for (help_page = 0; help_page < HELP_PAGES; help_page++) {
+    screen_push(S_HELP); for (help_page = 0; help_page < HELP_PAGES; help_page++) {
         render(now_ms());
         snprintf(name, sizeof name, "help page %d", help_page + 1);
         bad += hint_need(name, help_k);

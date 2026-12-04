@@ -2,7 +2,7 @@
 #define _GNU_SOURCE
 #include "ui.h"
 
-int help_return = M_GRID, help_page;
+int help_page;
 
 void draw_help(void)
 {
@@ -45,5 +45,5 @@ void key_help(int code)
 {
     if (code == KEY_C || code == KEY_RIGHT || code == KEY_X || code == KEY_DOWN) { if (help_page + 1 < HELP_PAGES) help_page++; }
     else if (code == KEY_Z || code == KEY_LEFT || code == KEY_F || code == KEY_UP) { if (help_page > 0) help_page--; }
-    else if (code == KEY_ESC || code == KEY_ENTER || code == KEY_OK) mode = help_return;
+    else if (code == KEY_ESC || code == KEY_ENTER || code == KEY_OK) screen_pop();
 }

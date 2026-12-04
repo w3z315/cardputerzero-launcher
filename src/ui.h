@@ -15,11 +15,21 @@
 #define LOGS(...) do { time_t lt_ = time(NULL); char ts_[16]; strftime(ts_, sizeof ts_, "%H:%M:%S", localtime(&lt_)); \
     fprintf(stderr, "launcher %s: ", ts_); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 
-// ---- main.c: options, screen mode, render and status ----
+// ---- main.c: options, the screen stack, render and status ----
 extern const char launcher_version[];
 extern int opt_standalone, opt_grab;
-enum { M_GRID, M_SEARCH, M_MENU, M_HELP, M_UNINST, M_SETTINGS, M_QUICK };
-extern int mode;
+// The grid is always at the bottom; every other screen is pushed on top of the one it was opened
+// from, and leaving it (ESC, or the screen's own way out) pops exactly that one. Settings pages are
+// entries of their own and keep the selection to come back to. The order matches the mode= names
+// in the status file.
+enum { S_GRID, S_SEARCH, S_MENU, S_HELP, S_UNINST, S_SETTINGS, S_QUICK };
+typedef struct { int id, page, sel, row; } screen_t;   // page, sel, row (id of the selected row): settings
+screen_t *screen_top(void);
+int screen_id(void);      // the screen on top
+int screen_under(void);   // the screen below it, -1 for none
+void screen_push(int id);
+void screen_pop(void);    // the grid itself is never popped
+void screen_reset(void);  // back to the grid alone
 extern volatile sig_atomic_t g_quit;
 extern int kbd_missing;
 long long now_ms(void);
@@ -130,8 +140,8 @@ void search_hints(void);
 void key_search(int code, int repeat);
 
 // ---- menu.c: app menu and uninstall ----
-extern int menu_sugg_slot, menu_from_search;
-void open_menu(int app, int from_search);
+extern int menu_sugg_slot;
+void open_menu(int app);
 void draw_menu(void);
 void menu_hints(void);
 void key_menu(int code);
@@ -141,7 +151,7 @@ void key_uninst(int code, int repeat);
 
 // ---- help.c ----
 #define HELP_PAGES 3
-extern int help_return, help_page;
+extern int help_page;
 void draw_help(void);
 void help_hints(void);
 void key_help(int code);

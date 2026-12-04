@@ -44,7 +44,8 @@ void open_quick(void)
     q_sel = 0;
     q_confirm = 0;
     q_refresh();
-    mode = M_QUICK;
+    screen_reset();   // quick controls sit right on the grid
+    screen_push(S_QUICK);
 }
 
 static void q_tile_info(int i, const char **title, char *sub, size_t cap, int *active)
@@ -174,7 +175,7 @@ static void q_exec(int item)
         break;
     }
     case Q_LOCK:
-        mode = M_GRID;
+        screen_reset();
         if (!strcmp(g_cfg.lock, "off")) display_off();
         else lock_now();
         break;
@@ -297,7 +298,7 @@ void key_quick(int code, int repeat)
     int p = digit_pos(code);
     if (p >= 0 && p < Q_N) { q_sel = p; q_trigger(p); return; }
     switch (code) {
-    case KEY_ESC: case KEY_D: mode = M_GRID; break;
+    case KEY_ESC: case KEY_D: screen_pop(); break;
     case KEY_Z: case KEY_LEFT: q_sel = (q_sel + Q_N - 1) % Q_N; break;
     case KEY_C: case KEY_RIGHT: q_sel = (q_sel + 1) % Q_N; break;
     case KEY_F: case KEY_UP: q_sel = (q_sel + 4) % Q_N; break;

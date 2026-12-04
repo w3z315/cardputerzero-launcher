@@ -336,7 +336,7 @@ static int bt_done(sd_bus_message *m, void *u, sd_bus_error *e)
     bt_busy_path[0] = 0;
     show_toast(msg);
     bt_refresh();
-    if (mode == M_SETTINGS) build_settings();
+    if (screen_id() == S_SETTINGS) build_settings();
     return 1;
 }
 

@@ -29,7 +29,15 @@ long long now_ms(void)
     return (long long)((ts.tv_sec * 1000LL + ts.tv_nsec / 1000000) * scale);
 }
 
-int mode = M_GRID;
+static screen_t stack[16] = {{S_GRID, 0, 0, 0}};
+static int depth = 1;
+screen_t *screen_top(void) { return &stack[depth - 1]; }
+int screen_id(void) { return stack[depth - 1].id; }
+int screen_under(void) { return depth > 1 ? stack[depth - 2].id : -1; }
+void screen_push(int id) { if (depth < (int)(sizeof stack / sizeof *stack)) stack[depth++] = (screen_t){id, 0, 0, 0}; }
+void screen_pop(void) { if (depth > 1) depth--; }
+void screen_reset(void) { depth = 1; }
+
 volatile sig_atomic_t g_quit;
 int kbd_missing;
 static double g_tab_frac = -1;   // TAB hold progress 0..1 while shown, -1 otherwise
@@ -41,12 +49,12 @@ void write_status(const char *app)
     static const char *const MODE[] = {"grid", "search", "menu", "help", "uninst", "settings", "quick"};
     static char last[256];
     char st[256], page[40] = "-";
-    if (mode == M_SETTINGS) {
+    if (screen_id() == S_SETTINGS) {
         snprintf(page, sizeof page, "%s", PAGE_TITLE[st_page]);
         for (char *c = page; *c; c++) if (*c == ' ') *c = '_';
     }
     snprintf(st, sizeof st, "app=%s mode=%s page=%s locked=%d screen=%s dialog=%d crit=%d\n", app && *app ? app : "-",
-             MODE[mode], page, g_locked, screen_off ? "off" : dimmed ? "dimmed" : "on", st_confirm || ti_purpose, crit_active);
+             MODE[screen_id()], page, g_locked, screen_off ? "off" : dimmed ? "dimmed" : "on", st_confirm || ti_purpose, crit_active);
     if (!strcmp(st, last)) return;
     snprintf(last, sizeof last, "%s", st);
     const char *d = getenv("XDG_RUNTIME_DIR");
@@ -62,8 +70,9 @@ void write_status(const char *app)
 void render(long long now)
 {
     write_status(NULL);
+    int s = screen_id();
     if (crit_active) { render_crit(now); fb_present(); return; }
-    if (mode == M_SETTINGS && st_preview == I_LOCKPIC) { render_lock(); fb_present(); return; }
+    if (s == S_SETTINGS && st_preview == I_LOCKPIC) { render_lock(); fb_present(); return; }
     if (g_locked) {
         render_lock();
         if (now < osd_until) draw_osd();
@@ -72,29 +81,29 @@ void render(long long now)
     }
     if (g_has_wall) wall_blit(); else gfx_clear(C_BG);
     draw_header();
-    if (mode == M_HELP) {
+    if (s == S_HELP) {
         draw_help();
         help_hints();
-    } else if (mode == M_SETTINGS) {
+    } else if (s == S_SETTINGS) {
         draw_settings();
         settings_hints();
-    } else if (mode == M_SEARCH || (mode == M_MENU && menu_from_search)) {
+    } else if (s == S_SEARCH || (s == S_MENU && screen_under() == S_SEARCH)) {
         draw_search(now);
-        if (mode == M_SEARCH) search_hints();
-    } else if (mode != M_UNINST) {
+        if (s == S_SEARCH) search_hints();
+    } else if (s != S_UNINST) {
         draw_grid();
-        if (mode == M_GRID) grid_hints();
+        if (s == S_GRID) grid_hints();
     }
-    if (mode == M_UNINST) {
+    if (s == S_UNINST) {   // over the grid, also when the menu came from the search
         draw_grid();
         draw_uninst();
         uninst_hints();
     }
-    if (mode == M_MENU) {
+    if (s == S_MENU) {
         draw_menu();
         menu_hints();
     }
-    if (mode == M_QUICK) {
+    if (s == S_QUICK) {
         draw_quick();
         quick_hints();
     }
@@ -193,34 +202,35 @@ int is_device_key(int code)
 static void handle_key(int code, int repeat)
 {
     if (is_device_key(code)) { device_key(code); return; }
-    if (code == KEY_HELP && mode == M_UNINST) return;
+    int s = screen_id();
+    if (code == KEY_HELP && s == S_UNINST) return;
     if (code == KEY_HELP) {
-        if (mode == M_HELP) { mode = help_return; return; }
-        help_return = mode;
-        help_page = mode == M_SEARCH || mode == M_MENU ? 1 : mode == M_QUICK ? 2 : 0;
-        mode = M_HELP;
+        if (s == S_HELP) { screen_pop(); return; }
+        help_page = s == S_SEARCH || s == S_MENU ? 1 : s == S_QUICK ? 2 : 0;
+        screen_push(S_HELP);
         return;
     }
-    switch (mode) {
-    case M_GRID: key_grid(code); break;
-    case M_SEARCH: key_search(code, repeat); break;
-    case M_MENU: key_menu(code); break;
-    case M_UNINST: key_uninst(code, repeat); break;
-    case M_SETTINGS: key_settings(code, repeat); break;
-    case M_HELP: key_help(code); break;
-    case M_QUICK: key_quick(code, repeat); break;
+    switch (s) {
+    case S_GRID: key_grid(code); break;
+    case S_SEARCH: key_search(code, repeat); break;
+    case S_MENU: key_menu(code); break;
+    case S_UNINST: key_uninst(code, repeat); break;
+    case S_SETTINGS: key_settings(code, repeat); break;
+    case S_HELP: key_help(code); break;
+    case S_QUICK: key_quick(code, repeat); break;
     }
 }
 
 static int repeatable(int code)
 {
+    int s = screen_id();
     switch (code) {
-    case KEY_BACKSPACE: return mode == M_SEARCH || mode == M_UNINST || (mode == M_SETTINGS && ti_purpose);
+    case KEY_BACKSPACE: return s == S_SEARCH || s == S_UNINST || (s == S_SETTINGS && ti_purpose);
     case KEY_UP: case KEY_DOWN: case KEY_LEFT: case KEY_RIGHT:
     case KEY_BRIGHTNESSUP: case KEY_BRIGHTNESSDOWN: case KEY_VOLUMEUP: case KEY_VOLUMEDOWN: return 1;
-    case KEY_F: case KEY_X: case KEY_Z: case KEY_C: return mode != M_SEARCH && !(mode == M_SETTINGS && ti_purpose);
+    case KEY_F: case KEY_X: case KEY_Z: case KEY_C: return s != S_SEARCH && !(s == S_SETTINGS && ti_purpose);
     case KEY_PAGEUP: case KEY_PAGEDOWN: return 1;
-    default: return mode == M_SEARCH && key_char(code) != NULL;
+    default: return s == S_SEARCH && key_char(code) != NULL;
     }
 }
 
@@ -321,7 +331,7 @@ int main(int argc, char **argv)
             if (w != hdr_wifi || b != hdr_bt || p5 != hdr_5v || ad != hdr_adb) dirty = 1;
         }
         static long long blink;
-        if (mode == M_SEARCH && now / 530 != blink) { blink = now / 530; dirty = 1; }
+        if (screen_id() == S_SEARCH && now / 530 != blink) { blink = now / 530; dirty = 1; }
         if (kbd_missing && now >= kbd_retry) {
             kbd_retry = now + 2000;
             if (!kbd_open(opt_grab)) { kbd_missing = 0; dirty = 1; }
@@ -353,7 +363,7 @@ int main(int argc, char **argv)
         if (dirty && !screen_off) { render(now); dirty = 0; }
 
         int timeout = 1000 - (int)(now % 1000);
-        if (mode == M_SEARCH) timeout = 530 - (int)(now % 530);
+        if (screen_id() == S_SEARCH) timeout = 530 - (int)(now % 530);
         if (now < toast_until && toast_until - now < timeout) timeout = (int)(toast_until - now) + 5;
         if (now < osd_until && osd_until - now < timeout) timeout = (int)(osd_until - now) + 5;
         if (tab_down && !tab_held) timeout = 50;
@@ -435,7 +445,7 @@ int main(int argc, char **argv)
                 continue;
             }
             // TAB: a short press acts on release, holding it locks
-            if (ev.code == KEY_TAB && (mode == M_GRID || mode == M_SEARCH)) {
+            if (ev.code == KEY_TAB && (screen_id() == S_GRID || screen_id() == S_SEARCH)) {
                 if (ev.value == 1) { tab_down = now_ms(); tab_held = 0; }
                 else if (ev.value == 0) {
                     if (tab_down && !tab_held && now_ms() - tab_down < TAB_HINT_MS) handle_key(KEY_TAB, 0);

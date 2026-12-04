@@ -25,7 +25,7 @@ const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Loo
                                             "New devices", "Licences"};
 srow_t st_rows[600];   // Visibility and Categories list every app
 int st_n, st_page, st_sel;
-static int st_top, st_stack[8], st_stack_sel[8], st_stack_id[8], st_depth;
+static int st_top;
 int st_confirm = 0, st_preview;   // confirm: row id waiting for "Ja"
 static int st_confirm_sel, st_confirm_arg;
 static char st_confirm_buf[160];
@@ -512,13 +512,13 @@ void bt_agent_show(void)   // BlueZ asks (or stopped asking): show or close the 
     if (ag.kind == BA_NONE) {
         if (ti_purpose == TI_BTPIN) ti_purpose = TI_NONE;
         if (st_confirm == I_BT_AGENT) st_confirm = 0;
-        if (mode == M_SETTINGS) build_settings();
+        if (screen_id() == S_SETTINGS) build_settings();
         return;
     }
     if (g_locked) { bt_agent_answer(0, NULL); return; }   // nobody pairs through the lock screen
     last_input = now_ms();
     if (screen_off || dimmed) display_on();
-    if (mode != M_SETTINGS) { open_settings(P_MAIN); st_go(P_NET); st_go(P_BT); }
+    if (screen_id() != S_SETTINGS) { open_settings(P_MAIN); st_go(P_NET); st_go(P_BT); }
     explicit_bzero(ti_buf, sizeof ti_buf);
     ti_purpose = TI_NONE; st_confirm = 0; st_preview = 0;
     if (ag.kind == BA_PIN || ag.kind == BA_PASSKEY) { ti_purpose = TI_BTPIN; ti_show = 1; }
@@ -529,7 +529,7 @@ void bt_agent_show(void)   // BlueZ asks (or stopped asking): show or close the 
 // and the device list on the Bluetooth pages.
 int settings_tick(void)
 {
-    if (mode == M_SETTINGS && !ti_purpose && !st_confirm && (st_page == P_BT || st_page == P_BTSCAN)) {
+    if (screen_id() == S_SETTINGS && !ti_purpose && !st_confirm && (st_page == P_BT || st_page == P_BTSCAN)) {
         static long long next;
         long long now = now_ms();
         if (now < next) return 0;
@@ -537,7 +537,7 @@ int settings_tick(void)
         build_settings();
         return 1;
     }
-    if (mode != M_SETTINGS || ti_purpose || st_confirm || (st_page != P_SYSTEM && st_page != P_UPDATES)) return 0;
+    if (screen_id() != S_SETTINGS || ti_purpose || st_confirm || (st_page != P_SYSTEM && st_page != P_UPDATES)) return 0;
     static int last_min = -1, was_running;
     static long long last_mt;
     int rebuild = 0;
@@ -565,8 +565,10 @@ int settings_tick(void)
 
 void open_settings(int page)
 {
-    mode = M_SETTINGS;
-    st_page = page; st_sel = 0; st_top = 0; st_depth = 0; st_confirm = 0; st_preview = 0;
+    screen_reset();   // the settings sit right on the grid
+    screen_push(S_SETTINGS);
+    screen_top()->page = page;
+    st_page = page; st_sel = 0; st_top = 0; st_confirm = 0; st_preview = 0;
     build_settings();
 }
 
@@ -577,21 +579,25 @@ void st_go(int page)
     if (page == P_SYSTEM) sys_refresh();
     if (page == P_UPDATES) upd_load();
     if (page == P_TIME) { time_t t = time(NULL); localtime_r(&t, &st_tm); st_tm.tm_sec = 0; }
-    if (st_depth < 8) { st_stack[st_depth] = st_page; st_stack_sel[st_depth] = st_sel; st_stack_id[st_depth] = st_rows[st_sel].id * 1000 + st_rows[st_sel].arg; st_depth++; }
+    screen_t *s = screen_top();   // where to come back to
+    s->sel = st_sel; s->row = st_rows[st_sel].id * 1000 + st_rows[st_sel].arg;
+    screen_push(S_SETTINGS);
+    screen_top()->page = page;
     st_page = page; st_sel = 0; st_top = 0;
     build_settings();
 }
 
 int st_back(void)   // 0 when leaving the settings
 {
-    if (!st_depth) return 0;
+    if (screen_id() != S_SETTINGS || screen_under() != S_SETTINGS) return 0;
     if (st_page == P_BTSCAN && bta.discovering) bt_simple(bta.path, "org.bluez.Adapter1", "StopDiscovery", NULL, NULL);
-    st_depth--;
-    st_page = st_stack[st_depth]; st_sel = st_stack_sel[st_depth]; st_top = 0;
+    screen_pop();
+    screen_t *s = screen_top();
+    st_page = s->page; st_sel = s->sel; st_top = 0;
     build_settings();
     // the list may have changed meanwhile (Bluetooth devices): find the same row again
     for (int i = 0; i < st_n; i++)
-        if (st_rows[i].type != SR_HEAD && st_rows[i].id * 1000 + st_rows[i].arg == st_stack_id[st_depth]) { st_sel = i; break; }
+        if (st_rows[i].type != SR_HEAD && st_rows[i].id * 1000 + st_rows[i].arg == s->row) { st_sel = i; break; }
     if (st_sel >= 7) st_top = st_sel - 6;
     return 1;
 }
@@ -880,7 +886,7 @@ static void st_run(int id)   // actions after confirmation (or without one)
         if (sys_run("systemctl", a, out, sizeof out, 20000)) show_toast(id == I_REBOOT ? "Restart not allowed" : "Power off not allowed");
         break;
     }
-    case I_HELP: help_return = M_SETTINGS; help_page = 0; mode = M_HELP; break;
+    case I_HELP: help_page = 0; screen_push(S_HELP); break;
     case I_OLD: { int a = app_find("applaunch-settings"); if (a >= 0) launch(a); else show_toast("Old launcher not found"); break; }
     case I_RESET_PICKS: picks_clear(); cfg_save(); show_toast("Learned search cleared"); break;
     case I_RESET_COUNTS:
@@ -990,7 +996,7 @@ void key_settings(int code, int repeat)
     }
     srow_t *r = &st_rows[st_sel];
     switch (code) {
-    case KEY_ESC: if (!st_back()) { mode = M_GRID; build_view(); } return;
+    case KEY_ESC: if (!st_back()) { screen_pop(); build_view(); } return;
     case KEY_F: case KEY_UP:
         for (int i = st_sel - 1; i >= 0; i--) if (st_rows[i].type != SR_HEAD) { st_sel = i; break; }
         break;
