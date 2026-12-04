@@ -1,0 +1,147 @@
+// The launcher's screens: state and functions shared between main.c and the screen units
+// (fb.c, display.c, draw.c, grid.c, search.c, menu.c, help.c, launch.c, checks.c). launcher.h
+// holds what the lower layers (gfx, apps, wall, sys, pkg) offer; settings.h the settings units.
+#pragma once
+#include "launcher.h"
+#include <linux/input.h>
+#include <signal.h>
+#include <stdio.h>
+#include <time.h>
+
+#define HEAD_H 18
+#define HINT_H 16
+
+// one line per event on stderr (the journal when run as a service), with the time
+#define LOGS(...) do { time_t lt_ = time(NULL); char ts_[16]; strftime(ts_, sizeof ts_, "%H:%M:%S", localtime(&lt_)); \
+    fprintf(stderr, "launcher %s: ", ts_); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
+
+// ---- main.c: options, screen mode, render and status ----
+extern const char launcher_version[];
+extern int opt_standalone, opt_grab;
+enum { M_GRID, M_SEARCH, M_MENU, M_HELP, M_UNINST, M_SETTINGS };
+extern int mode;
+extern volatile sig_atomic_t g_quit;
+extern int kbd_missing;
+long long now_ms(void);
+void render(long long now);
+void write_status(const char *app);
+
+// ---- fb.c: framebuffer, keyboard, key mapping ----
+extern int fb_line;
+extern uint8_t *fb_mem;
+extern int kbd_fd, g_shift;
+int fb_open(void);
+void fb_close(void);
+void fb_present(void);
+void fb_blank(int off);
+void fb_black(void);
+int kbd_open(int grab);
+void kbd_close(void);
+const char *key_char(int code);
+int digit_pos(int code);   // KEY_1..KEY_0 → 0..9
+
+// ---- display.c: battery, dimming and display off, lock screen, empty-battery countdown ----
+extern int batt_pct, batt_chg, batt_dis;
+extern long batt_ua, batt_uv;
+extern char batt_status[24];
+extern long long batt_next;
+extern int crit_active, crit_cancel_pct;
+extern long long crit_until;
+extern int screen_off, dimmed, user_bl;
+extern long long last_input, dark_ms, dim_ms, dim_since;
+extern int g_locked, lock_armed;
+extern long long lock_vis_until;
+void read_line(const char *path, char *out, size_t cap);
+void read_battery(void);
+int batt_off_pct(void);
+int batt_critical(void);
+int user_brightness(void);
+void display_dim(void);
+void display_off(void);
+void display_on(void);
+int lock_off_ms(void);
+int sounds_on(void);
+void play_sound(const char *file);
+void reap_children(void);
+void lock_now(void);
+void render_lock(void);
+void render_crit(long long now);
+
+// ---- draw.c: header, hint bar, toast, shared drawing ----
+extern char big_note[48];
+extern long long big_note_until, toast_until;
+extern char g_hint_keys[96];
+extern int g_hint_over;
+void show_toast(const char *msg);
+void pill(int x, int y, int w, int h, uint32_t c);
+void draw_header(void);
+void draw_hints4(const char *const *kt, int n, const char *right);
+void draw_hints(const char *k1, const char *t1, const char *k2, const char *t2, const char *k3, const char *t3,
+                const char *right);
+void draw_app_icon(app_t *a, int idx, int x, int y, int size);
+void center_note(const char *l1, const char *l2);
+void draw_name_line(int x, int base, const char *s, int maxw, uint32_t c, const char *hl);
+
+// ---- grid.c: tabs, the tile grid, favourites ----
+enum { TAB_FAV, TAB_ALL, TAB_N = 2 + CAT_N };
+extern const char *const TAB_LABEL[TAB_N];
+#define V_BEYOND (-2)   // view_at(): past the end of this tab
+#define V_EMPTY  (-1)   // empty favourite slot
+#define V_MISSING (-3)  // favourite slot naming an app that is not installed
+extern int tab, tab_page[TAB_N], tab_sel[TAB_N];
+extern int view[512], nview;
+extern unsigned char view_sugg[512];   // ★ tab: slot shows a suggestion, not a saved favourite
+extern const char *const SORT_LABEL[3], *const SORT_KEY[3];
+// Tile layout, see grid.c
+#define TILE_W 60
+#define TILE_H 64
+#define TILE_TEXT_W 54   // 3 px padding each side
+#define TILE_ICON 32
+#define TILE_ICON_Y 5
+typedef struct { const font_t *f; int lines; char l1[64], l2[64]; } name_fit_t;
+int tab_shown(int t);
+int sort_mode(void);
+void build_view(void);
+int pages(void);
+int view_at(int pos);
+int fav_slot(int app);
+name_fit_t fit_name(const char *s);
+void draw_grid(void);
+void grid_hints(void);
+void key_grid(int code);
+void select_app(int a);
+void assign_slot(int app, int p);
+
+// ---- search.c ----
+extern char query[32];
+extern int hits[512], nhits, hit_sel, pick_slot;   // pick_slot: search fills this favourite slot
+void run_search(void);
+void search_keep(int app);
+void open_search(int slot);
+void draw_search(long long now);
+void search_hints(void);
+void key_search(int code, int repeat);
+
+// ---- menu.c: app menu and uninstall ----
+extern int menu_sugg_slot, menu_from_search;
+void open_menu(int app, int from_search);
+void draw_menu(void);
+void menu_hints(void);
+void key_menu(int code);
+void draw_uninst(void);
+void uninst_hints(void);
+void key_uninst(int code, int repeat);
+
+// ---- help.c ----
+#define HELP_PAGES 3
+extern int help_return, help_page;
+void draw_help(void);
+void help_hints(void);
+void key_help(int code);
+
+// ---- launch.c ----
+void launch(int idx);
+
+// ---- checks.c: --layout-check and --hint-check ----
+int layout_check(void);
+int hint_check(void);

@@ -1,12 +1,17 @@
-// Network settings (included by settings.inc): Wi-Fi via nmcli as the desktop user. polkit lets the
+// Network settings: Wi-Fi and Ethernet via nmcli as the desktop user. polkit lets the
 // cardputerzero-launcher.service user session (local, active) scan, connect and change system profiles; nothing
 // here needs root. Wi-Fi passwords never appear on a command line: they go through a 0600
 // passwd-file in $XDG_RUNTIME_DIR that is deleted right after nmcli ran.
+#define _GNU_SOURCE
+#include "settings.h"
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
 static const char *nmcli(void) { const char *p = getenv("LAUNCHER_NMCLI"); return p && *p ? p : "/usr/bin/nmcli"; }
 
-typedef struct { char ssid[64], sec[32], uuid[40]; int signal, inuse, saved; } wifi_t;
-static wifi_t nw_list[32], nw_saved[16];
-static int nw_n, nw_nsaved;
+wifi_t nw_list[32], nw_saved[16];
+int nw_n, nw_nsaved;
 
 // split one nmcli -t line into fields (handles the "\:" escape)
 static int nm_fields(char *line, char **f, int max)
@@ -28,7 +33,7 @@ static int nm_fields(char *line, char **f, int max)
     return n;
 }
 
-static int nm_run(const char *const *args, char *out, size_t cap, int timeout_ms)
+int nm_run(const char *const *args, char *out, size_t cap, int timeout_ms)
 {
     char *argv[16];
     int n = 0;
@@ -38,7 +43,7 @@ static int nm_run(const char *const *args, char *out, size_t cap, int timeout_ms
     return run_cmd(argv, NULL, out, cap, timeout_ms);
 }
 
-static void nm_load_saved(void)
+void nm_load_saved(void)
 {
     char out[4096];
     const char *a[] = {"-t", "-f", "NAME,UUID,TYPE", "con", "show", NULL};
@@ -53,7 +58,7 @@ static void nm_load_saved(void)
     }
 }
 
-static void nm_scan(int rescan)
+void nm_scan(int rescan)
 {
     char out[8192];
     if (rescan) { const char *r[] = {"dev", "wifi", "rescan", NULL}; nm_run(r, out, sizeof out, 10000); }
@@ -82,8 +87,7 @@ static void nm_scan(int rescan)
     }
 }
 
-typedef struct { char conn[64], ip[48], gw[48], dns[48], state[32]; int wifi_on; } netinfo_t;
-static void nm_info(netinfo_t *ni)
+void nm_info(netinfo_t *ni)
 {
     char out[2048];
     memset(ni, 0, sizeof *ni);
@@ -103,7 +107,7 @@ static void nm_info(netinfo_t *ni)
     }
 }
 
-static int nm_eth_state(char *out, size_t cap)
+int nm_eth_state(char *out, size_t cap)
 {
     char buf[512];
     const char *a[] = {"-t", "-f", "DEVICE,STATE", "dev", "status", NULL};
@@ -120,7 +124,7 @@ static int nm_eth_state(char *out, size_t cap)
 }
 
 // connect: saved profile → "con up", else with the password from a passwd-file
-static int nm_connect(const char *ssid, const char *pw, int hidden, char *msg, size_t cap)
+int nm_connect(const char *ssid, const char *pw, int hidden, char *msg, size_t cap)
 {
     char out[2048];
     int rc;

@@ -1,8 +1,11 @@
-// Settings → System (included into settings.inc): updates of the preinstalled apps, date and time,
-// the 5 V outputs, restart and power off. What needs root goes through sudo with the password typed into a dialog (never stored);
+// Settings → System: updates of the preinstalled apps, date and time, the 5 V outputs, restart and
+// power off. What needs root goes through sudo with the password typed into a dialog (never stored);
 // the rest uses what polkit and the gpio group already allow the logged-in user.
+#define _GNU_SOURCE
+#include "settings.h"
 #include <ctype.h>
-#include <sys/stat.h>
+#include <stdlib.h>
+#include <string.h>
 
 // Test hooks: LAUNCHER_FAKEBIN replaces /usr/bin for systemctl, timedatectl and curl;
 // LAUNCHER_SYSROOT is put in front of /sys, /var and /usr/libexec paths.
@@ -12,13 +15,13 @@ static const char *sys_bin(const char *name, char *buf, size_t cap)
     snprintf(buf, cap, "%s/%s", d && *d ? d : "/usr/bin", name);
     return buf;
 }
-static const char *sys_path(const char *p, char *buf, size_t cap)
+const char *sys_path(const char *p, char *buf, size_t cap)
 {
     const char *r = getenv("LAUNCHER_SYSROOT");
     snprintf(buf, cap, "%s%s", r && *r ? r : "", p);
     return buf;
 }
-static int sys_run(const char *bin, const char *const args[], char *out, size_t cap, int timeout_ms)
+int sys_run(const char *bin, const char *const args[], char *out, size_t cap, int timeout_ms)
 {
     char path[300], *argv[16];
     int n = 0;
@@ -75,12 +78,12 @@ static int ver_cmp(const char *a, const char *b)
 }
 
 // ---- updates: the same allowlist and release check as /usr/libexec/applaunch-apps-updater ----
-typedef struct { char pkg[64], repo[48], prefix[64], have[48], avail[48]; int state; } upd_t;   // state: 0 ?, 1 current, 2 newer, -1 check failed
-static upd_t upd[24];
-static int upd_n, upd_loaded, upd_checked, upd_newer, upd_failed;
-static char upd_when[16], al_version[48];
+upd_t upd[24];
+int upd_n, upd_loaded, upd_checked, upd_newer;
+static int upd_failed;
+char upd_when[16], al_version[48];
 
-static void upd_load(void)   // the updater's APPS='pkg|repo|prefix …' list, installed packages only
+void upd_load(void)   // the updater's APPS='pkg|repo|prefix …' list, installed packages only
 {
     char p[300], line[256];
     upd_n = 0; upd_loaded = 1; upd_checked = 0;
@@ -104,7 +107,7 @@ static void upd_load(void)   // the updater's APPS='pkg|repo|prefix …' list, i
     fclose(f);
 }
 
-static void upd_check(void)
+void upd_check(void)
 {
     static char out[65536];
     char url[200], msg[64];
@@ -146,7 +149,7 @@ static const char *upd_name(const char *pkg)   // the short name (repo) for a pa
 }
 
 // /var/lib/applaunch-updater/apps-status as text; returns 1 while a run is going on
-static int upd_status(char *txt, size_t cap)
+int upd_status(char *txt, size_t cap)
 {
     char p[300], s[512];
     read_line(sys_path("/var/lib/applaunch-updater/apps-status", p, sizeof p), s, sizeof s);
@@ -174,7 +177,7 @@ static int upd_status(char *txt, size_t cap)
 }
 
 // ---- read without rights: date/time settings, 5 V outputs ----
-static struct { int ok, ntp, ntp_sync, ext5v, grove5v, adb_active, adb_enabled; char tz[48]; } sy;
+sysinfo_t sy;
 
 static int led_get(const char *name)
 {
@@ -183,7 +186,7 @@ static int led_get(const char *name)
     read_line(sys_path(q, p, sizeof p), v, sizeof v);
     return v[0] ? atoi(v) > 0 : -1;
 }
-static int led_set(const char *name, int on)   // the nodes are root:gpio 0664 on the device
+int led_set(const char *name, int on)   // the nodes are root:gpio 0664 on the device
 {
     char p[300], q[160];
     snprintf(q, sizeof q, "/sys/class/leds/%s/brightness", name);
@@ -193,7 +196,7 @@ static int led_set(const char *name, int on)   // the nodes are root:gpio 0664 o
     return fclose(f) ? -1 : 0;
 }
 
-static void sys_refresh(void)
+void sys_refresh(void)
 {
     char out[512];
     const char *a1[] = {"is-active", "adbd.service", NULL}, *a2[] = {"is-enabled", "adbd.service", NULL};
@@ -216,13 +219,11 @@ static void sys_refresh(void)
 }
 
 // ---- root actions: sudo, the password is asked only when there are no cached credentials ----
-enum { SU_NONE, SU_NTP_ON, SU_NTP_OFF, SU_SETTIME, SU_ADB_ON, SU_ADB_OFF };
-static int su_pending;
-static struct tm st_tm;   // the time being set on P_TIME
+int su_pending;
+struct tm st_tm;   // the time being set on P_TIME
 static const char *const SU_WHAT[] = {"", "Network time on", "Network time off", "Set the time", "ADB on", "ADB off"};
-static int st_back(void);
 
-static void su_exec(const char *pw)
+void su_exec(const char *pw)
 {
     char out[4096], tdc[300], ts[32];
     const char *cmd[6] = {NULL};
@@ -266,14 +267,14 @@ static void su_exec(const char *pw)
     build_settings();
 }
 
-static void su_start(int what)
+void su_start(int what)
 {
     su_pending = what;
     su_exec(NULL);
 }
 
 // power off for an empty battery (main loop): logind via systemctl, no root
-static int batt_poweroff(void)
+int batt_poweroff(void)
 {
     char out[256];
     const char *a[] = {"poweroff", NULL};
@@ -283,7 +284,7 @@ static int batt_poweroff(void)
     return sys_run("systemctl", a, out, sizeof out, 20000) ? -1 : 0;
 }
 
-static void fmt_now(char *out, size_t cap)
+void fmt_now(char *out, size_t cap)
 {
     static const char *const WD[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     time_t t = time(NULL);

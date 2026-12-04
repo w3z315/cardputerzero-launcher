@@ -1,7 +1,9 @@
-// The launcher's own settings (included into main.c). One list per page: group headers, values that
+// The launcher's own settings. One list per page: group headers, values that
 // Z/C change directly, entries that open sub-pages, actions with confirmation, read-only info.
 // Shared values (dark_time, brightness, volume, visibility) are read from APPLaunch's config but
 // The launcher only ever writes its own ~/.config/cardputerzero-launcher/config.json.
+#define _GNU_SOURCE
+#include "settings.h"
 #include <dirent.h>
 #include <ifaddrs.h>
 #include <netinet/in.h>
@@ -10,41 +12,30 @@
 #include <sys/utsname.h>
 #include <pwd.h>
 #include <math.h>
-#include "net.inc"
-static void render(long long now);
-static void st_run(int id);
-static const char *key_char(int code);
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-enum { SR_HEAD, SR_VALUE, SR_PAGE, SR_ACTION, SR_INFO, SR_TEXT };   // TEXT: a line of a paragraph
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_LOOK, P_APPS, P_FAVS, P_HIDDEN, P_CATS, P_INFO, P_NET, P_WIFI, P_SAVED, P_SYSTEM, P_UPDATES, P_TIME, P_ADBINFO, P_BT, P_BTSCAN, P_LICENSES, P_N };
-static const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
+static void st_run(int id);
+
+const char *const PAGE_TITLE[P_N] = {"Settings", "Display & lock", "Sound", "Look", "Apps",
                                             "Favourites", "Visibility", "Categories", "Info", "Network", "Wi-Fi networks",
                                             "Saved networks", "System", "Updates", "Set the time", "ADB", "Bluetooth",
                                             "New devices", "Licences"};
-enum {
-    I_NONE, I_PAGE, I_BRIGHT, I_DARK, I_DIMT, I_LOCKMODE, I_OFFT, I_LOCKNOW, I_VOL, I_MUTE, I_SOUNDS,
-    I_WALL, I_LOCKPIC, I_ACCENT, I_FILL, I_SORT, I_FAVSLOT, I_HIDE, I_CAT, I_RESET_PICKS, I_RESET_COUNTS,
-    I_HELP, I_OLD, I_BLOFF, I_WIFI_ON, I_WIFI_NET, I_RESCAN, I_DISCONNECT, I_SAVED, I_HIDDEN_JOIN, I_ETH,
-    I_NTP, I_EXT5V, I_GROVE5V, I_REBOOT, I_POWEROFF, I_TSET, I_TAPPLY, I_UPD_CHECK, I_UPD_RUN, I_ADB, I_BATTOFF,
-    I_BT_POWER, I_BT_DISC, I_BT_NAME, I_BT_NAMED, I_BT_DEV, I_BT_REMOVE, I_BT_SCAN, I_BT_RESET, I_BT_RESCAN, I_BT_PAIR, I_BT_AGENT
-};
-typedef struct { int type, id, arg; char label[64], value[96]; } srow_t;
-static srow_t st_rows[600];   // Visibility and Categories list every app
-static int st_n, st_page, st_sel, st_top, st_stack[8], st_stack_sel[8], st_stack_id[8], st_depth;
-static int st_confirm = 0, st_confirm_sel, st_preview, st_confirm_arg;   // confirm: row id waiting for "Ja"
+srow_t st_rows[600];   // Visibility and Categories list every app
+int st_n, st_page, st_sel;
+static int st_top, st_stack[8], st_stack_sel[8], st_stack_id[8], st_depth;
+int st_confirm = 0, st_preview;   // confirm: row id waiting for "Ja"
+static int st_confirm_sel, st_confirm_arg;
 static char st_confirm_buf[160];
-// text entry (Wi-Fi password, hidden SSID): masked by default, TAB shows it
-enum { TI_NONE, TI_PW, TI_HSSID, TI_HPW, TI_SUDO, TI_BTNAME, TI_BTPIN };
-static int ti_purpose, ti_show;
-static char ti_buf[64], ti_ssid[64];
+int ti_purpose, ti_show;
+char ti_buf[64], ti_ssid[64];
 static netinfo_t nw_info;
 static int nw_info_ok;
 static long long st_confirm_opened;
 static char st_pics[24][256];
 static int st_npics;
-
-static int lock_off_ms(void) { return (g_cfg.off_time > 0 ? g_cfg.off_time : 15) * 1000; }
-static int sounds_on(void) { return g_cfg.sounds != 0; }
 
 static void st_add(int type, int id, int arg, const char *label, const char *value)
 {
@@ -70,16 +61,6 @@ static void st_para(const char *txt)   // a paragraph as text rows, wrapped to t
         while (*p == ' ') p++;
     }
     if (line[0]) st_add(SR_TEXT, I_NONE, 0, line, NULL);
-}
-
-static void read_line(const char *path, char *out, size_t cap)
-{
-    out[0] = 0;
-    FILE *f = fopen(path, "r");
-    if (!f) return;
-    if (!fgets(out, (int)cap, f)) out[0] = 0;
-    fclose(f);
-    out[strcspn(out, "\n")] = 0;
 }
 
 static void scan_pictures(void)   // ~/Pictures/Sperrbilder/*.png
@@ -129,14 +110,10 @@ static void fmt_secs(int s, char *out, size_t cap)
     else snprintf(out, cap, "%d min", s / 60);
 }
 
-static void build_settings(void);
-static void st_busy(const char *what);
-#include "system.inc"
-#include "bt.inc"
 static char bt_sel_path[96];   // device the open confirmation is about
 static int bt_sel(void) { for (int i = 0; i < btd_n; i++) if (!strcmp(btd[i].path, bt_sel_path)) return i; return -1; }
 
-static void build_settings(void)
+void build_settings(void)
 {
     char v[96], b[64];
     st_n = 0;
@@ -155,7 +132,7 @@ static void build_settings(void)
         st_add(SR_PAGE, I_PAGE, P_LICENSES, "Licences", "");
         break;
     case P_LICENSES:
-        snprintf(v, sizeof v, "CardputerZero Launcher %s", VERSION);
+        snprintf(v, sizeof v, "CardputerZero Launcher %s", launcher_version);
         st_add(SR_HEAD, I_NONE, 0, v, NULL);
         st_para("MIT licence, © 2026 w3z315 and contributors.");
         st_add(SR_HEAD, I_NONE, 0, "DejaVu Sans font", NULL);
@@ -390,7 +367,7 @@ static void build_settings(void)
         read_line("/proc/device-tree/model", v, sizeof v);
         st_add(SR_INFO, I_NONE, 0, "Model", v[0] ? v : "–");
         st_add(SR_INFO, I_NONE, 0, "Kernel", u.release);
-        st_add(SR_INFO, I_NONE, 0, "Launcher", VERSION);
+        st_add(SR_INFO, I_NONE, 0, "Launcher", launcher_version);
         char t[64];
         read_line("/sys/class/thermal/thermal_zone0/temp", t, sizeof t);
         snprintf(v, sizeof v, "%.1f °C", atoi(t) / 1000.0);
@@ -476,9 +453,7 @@ static void build_settings(void)
     if (st_rows[st_sel].type == SR_HEAD) st_sel++;
 }
 
-static void open_settings(int page);
-static void st_go(int page);
-static void bt_agent_show(void)   // BlueZ asks (or stopped asking): show or close the dialog
+void bt_agent_show(void)   // BlueZ asks (or stopped asking): show or close the dialog
 {
     if (ag.kind == BA_NONE) {
         if (ti_purpose == TI_BTPIN) ti_purpose = TI_NONE;
@@ -498,7 +473,7 @@ static void bt_agent_show(void)   // BlueZ asks (or stopped asking): show or clo
 
 // Called every loop turn: keeps the clock and a running update current on the System pages,
 // and the device list on the Bluetooth pages.
-static int settings_tick(void)
+int settings_tick(void)
 {
     if (mode == M_SETTINGS && !ti_purpose && !st_confirm && (st_page == P_BT || st_page == P_BTSCAN)) {
         static long long next;
@@ -531,15 +506,14 @@ static int settings_tick(void)
     return rebuild;
 }
 
-static void open_settings(int page)
+void open_settings(int page)
 {
     mode = M_SETTINGS;
     st_page = page; st_sel = 0; st_top = 0; st_depth = 0; st_confirm = 0; st_preview = 0;
     build_settings();
 }
 
-static void st_busy(const char *what);
-static void st_go(int page)
+void st_go(int page)
 {
     if (page == P_WIFI) { st_busy("Scanning Wi-Fi …"); nm_scan(1); }
     if (page == P_NET) nw_info_ok = 0;
@@ -551,7 +525,7 @@ static void st_go(int page)
     build_settings();
 }
 
-static int st_back(void)   // 0 when leaving the settings
+int st_back(void)   // 0 when leaving the settings
 {
     if (!st_depth) return 0;
     if (st_page == P_BTSCAN && bta.discovering) bt_simple(bta.path, "org.bluez.Adapter1", "StopDiscovery", NULL, NULL);
@@ -701,7 +675,7 @@ static void st_change(srow_t *r, int dir)
     build_settings();
 }
 
-static void st_busy(const char *what)   // show what is happening while a command runs
+void st_busy(const char *what)   // show what is happening while a command runs
 {
     render(now_ms());
     gfx_rrect(60, 64, 200, 40, 10, C_HEAD);
@@ -867,7 +841,7 @@ static const char *confirm_text(int id)
     return "";
 }
 
-static void key_settings(int code, int repeat)
+void key_settings(int code, int repeat)
 {
     if (st_preview) { st_preview = 0; return; }   // any key closes the picture preview
     if (ti_purpose) {   // text entry
@@ -893,13 +867,7 @@ static void key_settings(int code, int repeat)
             snprintf(pw, sizeof pw, "%s", ti_buf);
             explicit_bzero(ti_buf, sizeof ti_buf);
             if (p == TI_BTNAME) {
-                if (n && bta.ok && !bt_load()) {
-                    sd_bus_error err = {0};
-                    if (sd.set_property(bt_bus, BT_DEST, bta.path, "org.bluez.Adapter1", "Alias", &err, "s", pw) >= 0) show_toast("Name changed");
-                    else show_toast("Name not changed");
-                    sd.error_free(&err);
-                    bt_refresh(); build_settings();
-                }
+                if (n && bta.ok && !bt_set_alias(pw)) { bt_refresh(); build_settings(); }
                 return;
             }
             if (p == TI_BTPIN) { bt_agent_answer(1, pw); explicit_bzero(pw, sizeof pw); return; }
@@ -990,7 +958,7 @@ static void key_settings(int code, int repeat)
     if (st_top > 0 && st_rows[st_top - 1].type == SR_HEAD && st_sel - (st_top - 1) < 7) st_top--;
 }
 
-static void draw_settings(void)
+void draw_settings(void)
 {
     if (st_preview == I_LOCKPIC) { render_lock(); return; }
     if (st_preview == I_WALL) {   // the background alone, as the grid sits on it
@@ -1072,7 +1040,7 @@ static void draw_settings(void)
     }
 }
 
-static void settings_hints(void)
+void settings_hints(void)
 {
     if (st_preview) { draw_hints("key", "back", NULL, NULL, NULL, NULL, NULL); return; }
     if (st_confirm) { draw_hints("Z/C", "select", "OK", "confirm", "ESC", "cancel", NULL); return; }
@@ -1116,7 +1084,18 @@ static const struct { const char *label; int page, id; } ST_SEARCH[] = {
     {"ADB over USB", P_SYSTEM, I_ADB}, {"Bluetooth", P_BT, I_BT_POWER}, {"Pair Bluetooth devices", P_BT, I_BT_SCAN}, {"Bluetooth name", P_BT, I_BT_NAME}, {"Power off when empty", P_SYSTEM, I_BATTOFF}, {"Restart", P_SYSTEM, I_REBOOT}, {"Power off", P_SYSTEM, I_POWEROFF}};
 #define NST_SEARCH ((int)(sizeof ST_SEARCH / sizeof *ST_SEARCH))
 
-static void open_setting_hit(int k)
+void add_setting_hits(void)
+{
+    char q[64], l[96];
+    fold(query, q, sizeof q, 0);
+    if (!q[0] || pick_slot >= 0) return;
+    for (int k = 0; k < NST_SEARCH && nhits < 512; k++) {
+        fold(ST_SEARCH[k].label, l, sizeof l, 0);
+        if (strstr(l, q)) hits[nhits++] = -1000 - k;
+    }
+}
+
+void open_setting_hit(int k)
 {
     open_settings(P_MAIN);
     int page = ST_SEARCH[k].page;
@@ -1130,7 +1109,7 @@ static void open_setting_hit(int k)
     if (st_sel >= 7) st_top = st_sel - 6;
 }
 
-static void draw_setting_hit(int k, int y)
+void draw_setting_hit(int k, int y)
 {
     int sa = app_find("launcher-settings");
     if (sa >= 0) draw_app_icon(&g_apps[sa], sa, 10, y + 4, 25);
