@@ -205,6 +205,14 @@ void settings_preload_shutdown(void)
     if (started) pthread_join(pl_thr, NULL);
 }
 
+void st_invalidate_controls(void)
+{
+    pthread_mutex_lock(&pl_mu);
+    nw_gen++; sy_gen++;
+    nw_info_ts = sy_ts = bt_ts = 0;
+    pthread_mutex_unlock(&pl_mu);
+}
+
 void st_cache_sound(int vol, int muted)
 {
     pthread_mutex_lock(&pl_mu);
@@ -383,6 +391,18 @@ static void fmt_secs(int s, char *out, size_t cap)
 
 static char bt_sel_path[96];   // device the open confirmation is about
 static int bt_sel(void) { for (int i = 0; i < btd_n; i++) if (!strcmp(btd[i].path, bt_sel_path)) return i; return -1; }
+
+static void category_count(int cat, char *out, size_t cap)
+{
+    int visible = 0, hidden = 0;
+    for (int i = 0; i < g_napps; i++) {
+        if (g_apps[i].cat != cat) continue;
+        if (app_hidden(&g_apps[i])) hidden++;
+        else visible++;
+    }
+    if (hidden) snprintf(out, cap, "%d visible, %d hidden", visible, hidden);
+    else snprintf(out, cap, "%d app%s", visible, visible == 1 ? "" : "s");
+}
 
 void build_settings(void)
 {
@@ -564,10 +584,9 @@ void build_settings(void)
         if (g_cat_n < CAT_MAX) st_add(SR_ACTION, I_TAB_ADD, 0, "+ Add category …", "");
         st_add(SR_HEAD, I_NONE, 0, "Categories", NULL);
         for (int c = 0; c < g_cat_n; c++) {
-            int cnt = 0;
-            for (int i = 0; i < g_napps; i++) if (g_apps[i].cat == c) cnt++;
+            category_count(c, b, sizeof b);
             const char *vs = g_cat_vis[c] == CAT_VIS_HIDDEN ? "hidden · " : g_cat_vis[c] == CAT_VIS_ALWAYS ? "pinned · " : "";
-            snprintf(v, sizeof v, "%s%d app%s", vs, cnt, cnt == 1 ? "" : "s");
+            snprintf(v, sizeof v, "%s%s", vs, b);
             st_add(SR_PAGE, I_TAB_OPEN, c, g_cat_names[c], v);
         }
         st_add(SR_HEAD, I_NONE, 0, "Reset", NULL);
@@ -575,14 +594,12 @@ void build_settings(void)
         break;
     case P_TAB_EDIT: {
         if (st_edit_cat < 0 || st_edit_cat >= g_cat_n) st_edit_cat = 0;
-        int cnt = 0;
-        for (int i = 0; i < g_napps; i++) if (g_apps[i].cat == st_edit_cat) cnt++;
         st_add(SR_ACTION, I_TAB_RENAME, st_edit_cat, "Rename …", g_cat_names[st_edit_cat]);
         static const char *const VIS_L[3] = {"auto", "always", "hidden"};
         st_add(SR_VALUE, I_TAB_VIS, st_edit_cat, "Show in header", VIS_L[g_cat_vis[st_edit_cat] % 3]);
         snprintf(v, sizeof v, "%d of %d", st_edit_cat + 1, g_cat_n);
         st_add(SR_VALUE, I_TAB_POS, st_edit_cat, "Tab position", v);
-        snprintf(v, sizeof v, "%d app%s", cnt, cnt == 1 ? "" : "s");
+        category_count(st_edit_cat, v, sizeof v);
         st_add(SR_PAGE, I_PAGE, P_TAB_APPS, "Assign apps", v);
         if (g_cat_n > 1) st_add(SR_ACTION, I_TAB_DEL, st_edit_cat, "Delete category …", "");
         break;
@@ -591,7 +608,9 @@ void build_settings(void)
         if (st_edit_cat < 0 || st_edit_cat >= g_cat_n) st_edit_cat = 0;
         for (int i = 0; i < g_napps; i++) {
             int in = g_apps[i].cat == st_edit_cat;
-            st_add(SR_VALUE, I_TAB_APP, i, g_apps[i].name, in ? "✓ in tab" : cat_name(g_apps[i].cat));
+            snprintf(v, sizeof v, "%s%s", app_hidden(&g_apps[i]) ? "hidden · " : "",
+                     in ? "✓ in tab" : cat_name(g_apps[i].cat));
+            st_add(SR_VALUE, I_TAB_APP, i, g_apps[i].name, v);
         }
         break;
     case P_FAVS:
@@ -1113,6 +1132,8 @@ static void st_change(srow_t *r, int dir)
     case I_TAB_POS: {
         int to = st_edit_cat + dir;
         if (to < 0 || to >= g_cat_n) return;
+        if (tab == st_edit_cat + 2) tab = to + 2;
+        else if (tab == to + 2) tab = st_edit_cat + 2;
         cat_move(st_edit_cat, dir);
         st_edit_cat = to;
         break;
@@ -1130,8 +1151,8 @@ static void st_change(srow_t *r, int dir)
     }
     default: return;
     }
-    cfg_save();
     build_view();
+    cfg_save();
     build_settings();
 }
 
@@ -1300,14 +1321,16 @@ static void st_run(int id)   // actions after confirmation (or without one)
         break;
     case I_TAB_DEL:
         if (!cat_delete(st_edit_cat)) {
-            cfg_save(); build_view();
+            if (tab == st_edit_cat + 2) tab = TAB_ALL;
+            else if (tab > st_edit_cat + 2) tab--;
+            build_view(); cfg_save();
             show_toast("Category deleted");
             st_back();
         }
         break;
     case I_TAB_RESET:
+        g_cfg.last_tab = tab = TAB_FAV;
         cat_reset_defaults();
-        tab = TAB_FAV;
         build_view(); build_settings();
         show_toast("Default tabs restored");
         break;

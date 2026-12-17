@@ -10,6 +10,7 @@ checks the state file, the launcher's log and the stubs' call log. Prints one li
 exit code 1 if any failed.
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -96,6 +97,18 @@ def static_checks(binary):
             out = subprocess.run([binary, flag], env=env, capture_output=True, text=True).stdout.strip().splitlines()
             last = out[-1] if out else ""
             check(flag, good in last, last)
+        # Check the final label and icon geometry in every supported layout.
+        cfg = os.path.join(env["HOME"], ".config", "cardputerzero-launcher")
+        os.makedirs(cfg, exist_ok=True)
+        failures = []
+        for cols in range(2, 7):
+            for rows in range(1, 4):
+                with open(os.path.join(cfg, "config.json"), "w") as f:
+                    json.dump({"grid_cols": cols, "grid_rows": rows}, f)
+                run = subprocess.run([binary, "--layout-check"], env=env, capture_output=True, text=True)
+                if run.returncode or " 0 deviations" not in run.stdout:
+                    failures.append(f"{cols}x{rows}")
+        check("all 15 grid layouts fit", not failures, failures)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -334,6 +347,43 @@ def flow_custom_tabs(binary):
         shutil.rmtree(tmp_dump, ignore_errors=True)
 
 
+def flow_grid_persistence(binary):
+    with tempfile.TemporaryDirectory(prefix="launcher-pages-") as tmp:
+        dump = os.path.join(tmp, "view.txt")
+        env = {"LAUNCHER_DUMP_VIEW": dump}
+        config = {"grid_cols": 3, "grid_rows": 1, "favorites": [], "fill_favorites": False}
+        r = Run(binary, config=json.dumps(config), env=env)
+        try:
+            r.keys("pgdn", "ok", "s", "n", "a", "k", "e", "ok")
+            view = open(dump).read().split()
+            check("assigning slot 4 stays on the second 3x1 page", view[2:] == ["snake"], view)
+        finally:
+            r.close()
+
+        r = Run(binary, env=env)
+        try:
+            # Rename Radio to RF, move it past Tools, then return to the grid.
+            r.keys("p", "x", "x", "x", "x", "ok", "x", "ok", "x", "ok", "ok",
+                   *["bksp"] * 5, "r", "f", "ok", "x", "x", "right", *["esc"] * 4, "e", "e", "e")
+            before = open(dump).read().split()
+            check("moved radio tab retains its apps", before[0] == "rf" and "fm-radio" in before, before)
+            saved = open(os.path.join(r.home, ".config", "cardputerzero-launcher", "config.json")).read()
+        finally:
+            r.close()
+        r = Run(binary, config=saved, env=env)
+        try:
+            r.keys("e", "e", "e")
+            after = open(dump).read().split()
+            check("renamed and moved tab survives restart", after == before, after)
+            with open(os.path.join(r.tmp, "root", "applications", "new-radio.desktop"), "w") as f:
+                f.write("[Desktop Entry]\nType=Application\nName=Receiver\nCategories=Radio;\nExec=/bin/true\n")
+            r.keys("ok")
+            check("new radio apps follow the renamed tab on reload",
+                  r.wait_for(lambda: "new-radio" in open(dump).read().split()), open(dump).read())
+        finally:
+            r.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--bin", default=os.path.join(HERE, "..", "build", "cardputerzero-launcher"))
@@ -347,7 +397,7 @@ def main():
     static_checks(binary)
     for flow in (flow_settings_sudo, flow_lock_mode, flow_battery, flow_broken_config, flow_bluetooth,
                  flow_quick_controls, flow_device_keys_and_reload, flow_sound_tz_shift,
-                 flow_grid_customization, flow_custom_tabs):
+                 flow_grid_customization, flow_custom_tabs, flow_grid_persistence):
         try:
             flow(flows_bin)
         except RuntimeError as e:   # the launcher died: a sanitizer report is in its log

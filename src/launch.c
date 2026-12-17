@@ -156,7 +156,9 @@ static int run_app(app_t *a, int *esc_still_down)
     for (;;) {
         int st;
         pid_t r;
-        while ((r = waitpid(-1, &st, WNOHANG)) > 0)
+        // The settings worker must collect its own command exit statuses.
+        pid_t target = settings_preloading() ? -pid : -1;
+        while ((r = waitpid(target, &st, WNOHANG)) > 0)
             if (r == pid) { status = st; leader_done = 1; }
         if (leader_done && !group_alive(pid)) break;
         struct input_event ev;

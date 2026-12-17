@@ -4,8 +4,9 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
-- Customization: configurable grid columns (2–6, default 5) and rows (1–3, default 2), tile styles (glass, solid, outline, minimal), tile label visibility (always or selected only), key number badges (always, ★ only, off), start tab (★, All, last used), background dim level, extra accent colours (Blue, Red, Ice), live grid preview (`OK` in Settings → Look), and customizable categories/tabs (add, rename, reorder, show/hide, delete, and bulk-assign apps in Settings → Apps → Tabs & categories, with automatic sliding tab bar overflow handling).
-- Performance: Settings now preloads audio, system, network and wallpaper lists in the background while on the main Settings page, caches responses with instant local updates (0 ms accent colour and dim switches, no redundant `wpctl`/`nmcli`/`dpkg-query` calls), uses `poll()` instead of 20 ms sleep loops in `run_cmd()`, and renders an immediate target-page loading screen whenever an uncached page is opened.
+- Choose a grid from 2 × 1 to 6 × 3 under Settings → Look. Preview tile styles, labels and number badges, choose a start tab, dim the wallpaper or pick a new accent colour. The default stays 5 × 2.
+- Organise apps into up to eight categories under Settings → Apps → Tabs & categories. Rename, reorder or hide tabs and assign apps directly from the list.
+- Settings loads audio, system, network and wallpaper information in the background. Changing the accent or dimming the wallpaper reuses the loaded picture.
 
 ## 0.6.0 – 2026-12-17
 

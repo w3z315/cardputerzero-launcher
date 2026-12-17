@@ -34,7 +34,7 @@ Depends: libc6
 Maintainer: w3z315 <4093898+w3z315@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Description: App launcher for the CardputerZero with favourites, categories and search
- Grid of 10 tiles per page with number keys 1-0, tabs for favourites and categories,
+ Configurable grid with number keys 1-0, tabs for favourites and categories,
  type-to-search and a per-app menu. Runs as a normal APPLaunch app.
 CTRL
 cat > "$root/DEBIAN/postinst" <<'POST'

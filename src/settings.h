@@ -30,6 +30,7 @@ int st_back(void);   // 0 when leaving the settings
 void build_settings(void);
 void st_busy(const char *what);
 void st_loading(int page, const char *what);
+void st_invalidate_controls(void);
 void st_cache_sound(int vol, int muted);
 int settings_preloading(void);
 void settings_preload_shutdown(void);

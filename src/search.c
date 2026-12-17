@@ -127,8 +127,8 @@ void key_search(int code, int repeat)
             screen_pop();
             tab = TAB_FAV;
             build_view();
-            tab_page[tab] = pick_slot / 10;
-            tab_sel[tab] = pick_slot % 10;
+            tab_page[tab] = pick_slot / grid_per_page();
+            tab_sel[tab] = pick_slot % grid_per_page();
             pick_slot = -1;
         } else {   // afterwards the grid shows the app that was started
             int a = hits[hit_sel];

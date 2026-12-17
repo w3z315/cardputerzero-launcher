@@ -36,13 +36,22 @@ int run_cmd_ex(char *const argv[], const char *input, char *out, size_t cap, int
     int in[2], o[2];
     if (pipe2(in, O_CLOEXEC)) return -1;
     if (pipe2(o, O_CLOEXEC)) { close(in[0]); close(in[1]); return -1; }
+    // After fork another thread may hold libc locks. Prepare the environment before forking.
+    size_t count = 0;
+    while (environ[count]) count++;
+    char *env[count + 3];
+    size_t nenv = 0;
+    for (size_t i = 0; i < count; i++)
+        if (strncmp(environ[i], "LC_ALL=", 7) && strncmp(environ[i], "DEBIAN_FRONTEND=", 16))
+            env[nenv++] = environ[i];
+    env[nenv++] = "LC_ALL=C";
+    env[nenv++] = "DEBIAN_FRONTEND=noninteractive";
+    env[nenv] = NULL;
     pid_t pid = fork();
     if (pid < 0) { close(in[0]); close(in[1]); close(o[0]); close(o[1]); return -1; }
     if (pid == 0) {   // dup2 clears close-on-exec on 0, 1 and 2; everything else closes at exec
         dup2(in[0], 0); dup2(o[1], 1); dup2(o[1], 2);
-        setenv("LC_ALL", "C", 1);
-        setenv("DEBIAN_FRONTEND", "noninteractive", 1);
-        execv(argv[0], argv);
+        execve(argv[0], argv, env);
         _exit(127);
     }
     close(in[0]); close(o[1]);

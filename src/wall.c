@@ -64,8 +64,10 @@ void wall_set_accent(const char *accent)
 {
     if (accent && accent[0] == '#' && strlen(accent) == 7)
         set_accent((uint32_t)strtoul(accent + 1, NULL, 16));
-    else
-        set_accent(s_auto_accent);
+    else if (!g_has_wall) {
+        g_accent = 0xFFB02E;
+        g_sel_bg = 0x3C2C0A;
+    } else set_accent(s_auto_accent);
 }
 
 static void wall_render_dim(int dim)

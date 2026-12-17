@@ -15,6 +15,8 @@ const char *const CAT_DEFAULTS[CAT_BUILTIN] = {"Radio", "Tools", "Games", "Syste
 char g_cat_names[CAT_MAX][24] = {"Radio", "Tools", "Games", "System"};
 unsigned char g_cat_vis[CAT_MAX];
 int g_cat_n = CAT_BUILTIN;
+// Where each built-in category belongs after tabs are renamed, moved or deleted.
+static int cat_target[CAT_BUILTIN] = {CAT_RADIO, CAT_TOOL, CAT_GAME, CAT_SYS};
 app_t *g_apps;
 int g_napps;
 cfg_t g_cfg = {.batt_off = -1, .bt_named_only = -1, .dark_time = -1, .dim_time = -1, .brightness = -1, .fill_favorites = 1, .off_time = -1, .sounds = -1};
@@ -77,6 +79,10 @@ void cat_move(int idx, int dir)
     unsigned char tv = g_cat_vis[idx];
     g_cat_vis[idx] = g_cat_vis[to];
     g_cat_vis[to] = tv;
+    for (int i = 0; i < CAT_BUILTIN; i++) {
+        if (cat_target[i] == idx) cat_target[i] = to;
+        else if (cat_target[i] == to) cat_target[i] = idx;
+    }
     for (int i = 0; i < g_napps; i++) {
         if (g_apps[i].cat == idx) g_apps[i].cat = to;
         else if (g_apps[i].cat == to) g_apps[i].cat = idx;
@@ -98,6 +104,10 @@ int cat_delete(int idx)
         memcpy(g_cat_names[i], g_cat_names[i + 1], sizeof g_cat_names[0]);
         g_cat_vis[i] = g_cat_vis[i + 1];
     }
+    for (int i = 0; i < CAT_BUILTIN; i++) {
+        if (cat_target[i] == idx) cat_target[i] = fallback;
+        if (cat_target[i] > idx) cat_target[i]--;
+    }
     g_cat_n--;
     g_cat_names[g_cat_n][0] = 0;
     g_cat_vis[g_cat_n] = CAT_VIS_AUTO;
@@ -112,6 +122,7 @@ static void cats_init_defaults(void)
 {
     g_cat_n = CAT_BUILTIN;
     for (int i = 0; i < CAT_BUILTIN; i++) {
+        cat_target[i] = i;
         snprintf(g_cat_names[i], sizeof g_cat_names[i], "%s", CAT_DEFAULTS[i]);
         g_cat_vis[i] = CAT_VIS_AUTO;
     }
@@ -330,7 +341,7 @@ void apps_load(void)
         struct stat st;
         if (!stat(path, &st)) a->mtime = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
         int c = cat_from_field(a->cats);
-        a->cat_default = a->cat = c >= 0 ? c : cat_by_id(a->id);
+        a->cat_default = a->cat = cat_target[c >= 0 ? c : cat_by_id(a->id)];
         a->needs_cap = cap_by_id(a->id);
         desktop_key(e->d_name, a->alkey, sizeof a->alkey);
         g_napps++;
@@ -351,7 +362,7 @@ void apps_load(void)
         snprintf(a->alkey, sizeof a->alkey, "%s", b->alkey);
         a->builtin = b->bin[0] ? 1 : 2;   // 2: inside the launcher
         a->hidden_default = b->hidden_default;
-        a->cat_default = a->cat = CAT_SYS;
+        a->cat_default = a->cat = cat_target[CAT_SYS];
         a->mtime = (long long)i;   // APPLaunch lists its own programs first
         g_napps++;
     }
@@ -627,6 +638,7 @@ static int s_nhidden;
 // Deferred resolution for custom tabs so JSON key order ("tabs" vs "categories") never matters
 static int s_had_tabs;
 static char s_tabs_in[CAT_MAX][24];
+static char s_targets[CAT_BUILTIN][24];
 static int s_tabs_in_n;
 static char s_tabs_vis_in[2][CAT_MAX][24];   // [0]: always, [1]: hidden
 static int s_tabs_vis_n[2];
@@ -640,6 +652,11 @@ static void on_tab_name(const char *v, int i, void *ctx)
     if (s_tabs_in_n >= CAT_MAX || cat_name_clean(v, clean, sizeof clean)) return;
     for (int k = 0; k < s_tabs_in_n; k++) if (!strcasecmp(s_tabs_in[k], clean)) return;
     snprintf(s_tabs_in[s_tabs_in_n++], sizeof s_tabs_in[0], "%s", clean);
+}
+static void on_target(const char *v, int i, void *ctx)
+{
+    (void)ctx;
+    if (i < CAT_BUILTIN) snprintf(s_targets[i], sizeof s_targets[i], "%s", v);
 }
 static void on_tab_vis(const char *v, int i, void *ctx)
 {
@@ -748,6 +765,7 @@ static void on_top(js_t *j, const char *key, void *ctx)
     else if (!strcmp(key, "last_tab")) js_int(j, &g_cfg.last_tab);
     else if (!strcmp(key, "wall_dim")) js_int(j, &g_cfg.wall_dim);
     else if (!strcmp(key, "tabs")) { s_had_tabs = 1; s_tabs_in_n = 0; js_str_array(j, on_tab_name, NULL); }
+    else if (!strcmp(key, "tab_defaults")) js_str_array(j, on_target, NULL);
     else if (!strcmp(key, "tabs_always")) { int k = 0; s_tabs_vis_n[0] = 0; js_str_array(j, on_tab_vis, &k); }
     else if (!strcmp(key, "tabs_hidden")) { int k = 1; s_tabs_vis_n[1] = 0; js_str_array(j, on_tab_vis, &k); }
 }
@@ -809,13 +827,16 @@ static void apply_parsed_tabs(void)
             g_cat_vis[i] = CAT_VIS_AUTO;
         }
         for (int i = g_cat_n; i < CAT_MAX; i++) { g_cat_names[i][0] = 0; g_cat_vis[i] = CAT_VIS_AUTO; }
-        // Remap each app's default category index into the loaded tab list if present, else clamp
-        for (int i = 0; i < g_napps; i++) {
-            int def = g_apps[i].cat_default;
-            int mapped = (def >= 0 && def < CAT_BUILTIN) ? cat_find(CAT_DEFAULTS[def]) : -1;
-            if (mapped < 0) mapped = def < g_cat_n ? def : 0;
-            g_apps[i].cat_default = g_apps[i].cat = mapped;
-        }
+    }
+    for (int i = 0; i < CAT_BUILTIN; i++) {
+        int c = cat_find(s_targets[i]);
+        if (c < 0) c = cat_find(CAT_DEFAULTS[i]);
+        cat_target[i] = c >= 0 ? c : i < g_cat_n ? i : 0;
+    }
+    for (int i = 0; i < g_napps; i++) {
+        app_t *a = &g_apps[i];
+        int c = cat_from_field(a->cats);
+        a->cat_default = a->cat = cat_target[a->builtin ? CAT_SYS : c >= 0 ? c : cat_by_id(a->id)];
     }
     for (int i = 0; i < s_tabs_vis_n[0]; i++) { int c = cat_find(s_tabs_vis_in[0][i]); if (c >= 0) g_cat_vis[c] = CAT_VIS_ALWAYS; }
     for (int i = 0; i < s_tabs_vis_n[1]; i++) { int c = cat_find(s_tabs_vis_in[1][i]); if (c >= 0) g_cat_vis[c] = CAT_VIS_HIDDEN; }
@@ -850,6 +871,7 @@ int cfg_load(void)
     buf[n] = 0;
     s_had_favs = 0;
     s_had_tabs = 0;
+    memset(s_targets, 0, sizeof s_targets);
     s_tabs_in_n = 0;
     s_tabs_vis_n[0] = s_tabs_vis_n[1] = 0;
     s_cat_ov_n = 0;
@@ -960,6 +982,13 @@ void cfg_save(void)
         fprintf(f, ",\n  \"tabs\": [");
         for (int i = 0; i < g_cat_n; i++) { if (i) fputs(", ", f); put_str(f, g_cat_names[i]); }
         fputc(']', f);
+    }
+    for (int i = 0; i < CAT_BUILTIN; i++) {
+        if (cat_target[i] == cat_find(CAT_DEFAULTS[i])) continue;
+        fprintf(f, ",\n  \"tab_defaults\": [");
+        for (int k = 0; k < CAT_BUILTIN; k++) { if (k) fputs(", ", f); put_str(f, cat_name(cat_target[k])); }
+        fputc(']', f);
+        break;
     }
     int has_always = 0, has_hidden = 0;
     for (int i = 0; i < g_cat_n; i++) { if (g_cat_vis[i] == CAT_VIS_ALWAYS) has_always = 1; if (g_cat_vis[i] == CAT_VIS_HIDDEN) has_hidden = 1; }

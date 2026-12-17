@@ -144,6 +144,7 @@ static int cmp_usage(const void *x, const void *y)
 void build_view(void)
 {
     if (tab < 0 || tab >= tab_n() || !tab_shown(tab)) tab = TAB_ALL;
+    g_cfg.last_tab = tab;
     nview = 0;
     if (tab == TAB_FAV) {
         for (int i = 0; i < FAV_SLOTS; i++) {
@@ -236,7 +237,16 @@ name_fit_t fit_name(const char *s, int maxw, int max_lines)
         if (ink_w(f, s) <= maxw) { r.f = f; r.lines = 1; snprintf(r.l1, 64, "%s", s); return r; }
         if (max_lines >= 2 && split_name(f, s, maxw, r.l1, r.l2)) { r.f = f; r.lines = 2; return r; }
     }
-    r.f = F_COND10; r.lines = 1; snprintf(r.l1, 64, "%s", s);   // drawn with "…"
+    // Measure and centre the same ellipsised label that the layout check sees.
+    r.f = F_COND10; r.lines = 1;
+    size_t n = strlen(s);
+    do {
+        if (n) n--;
+        while (n && (((unsigned char)s[n] & 0xC0) == 0x80 || s[n - 1] == ' ')) n--;
+        if (n + sizeof "…" > sizeof r.l1) continue;
+        snprintf(r.l1, sizeof r.l1, "%.*s…", (int)n, s);
+        if (ink_w(r.f, r.l1) <= maxw) break;
+    } while (n);
     return r;
 }
 
@@ -316,8 +326,7 @@ static void draw_tile(const grid_geom_t *g, int pos, int x, int y)
         uint32_t tc = sel ? 0xFFFFFF : C_TEXT;
         int b1, b2;
         tile_text_lines(g, &nf, y, &b1, &b2);
-        if (ink_w(nf.f, nf.l1) > g->text_w) gfx_text_fit(nf.f, x + 3, b1, nf.l1, g->text_w, tc);
-        else gfx_text_center(nf.f, cx, b1, nf.l1, tc);
+        gfx_text_center(nf.f, cx, b1, nf.l1, tc);
         if (nf.lines == 2) gfx_text_center(nf.f, cx, b2, nf.l2, tc);
         if (g->rows == 1 && g->tile_w >= 100 && ap->comment[0]) {
             if (ink_w(F_COND10, ap->comment) <= g->text_w) gfx_text_center(F_COND10, cx, y + 112, ap->comment, C_MUTED);
@@ -354,7 +363,8 @@ void draw_grid(void)
     }
     int np = pages();
     if (np > 1) {   // page bar in the 2 px below the tiles: one segment per page, the current one lit
-        int gap = 3, w = (312 - gap * (np - 1)) / np;
+        int gap = np <= 78 ? 3 : 0;
+        int w = (312 - gap * (np - 1)) / np;
         for (int i = 0; i < np; i++)
             gfx_rect(4 + i * (w + gap), HEAD_H + 2 + 131 + 1, w, 2, i == tab_page[tab] ? C_ACCENT : C_LINE);
     }
@@ -473,7 +483,6 @@ static void switch_tab(int dir)
         tab = (tab + dir + tn) % tn;
         if (tab_shown(tab)) break;
     }
-    g_cfg.last_tab = tab;
     build_view();
 }
 
@@ -554,7 +563,7 @@ void key_grid(int code)
     }
     case KEY_ESC:   // to ★; in ★ to slot 1
         if (tab == TAB_FAV) { tab_page[tab] = 0; tab_sel[tab] = 0; }
-        else { tab = TAB_FAV; g_cfg.last_tab = tab; build_view(); }
+        else { tab = TAB_FAV; build_view(); }
         break;
     case KEY_BACKSPACE: {
         int a = app_find(g_cfg.last);

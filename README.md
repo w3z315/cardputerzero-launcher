@@ -4,7 +4,7 @@
 [![Latest release](https://img.shields.io/github/v/release/w3z315/cardputerzero-launcher)](https://github.com/w3z315/cardputerzero-launcher/releases/latest)
 [![MIT licence](https://img.shields.io/github/license/w3z315/cardputerzero-launcher)](LICENSE)
 
-A keyboard-first app launcher for the [M5Stack CardputerZero](https://docs.m5stack.com/en/CardputerZero). Ten apps per screen, each on a number key, tabs for favourites and categories, type-to-search, its own lock screen and settings.
+A keyboard-first app launcher for the [M5Stack CardputerZero](https://docs.m5stack.com/en/CardputerZero). Choose your grid, organise apps into tabs and launch favourites with the number keys. Press **Space** to search or **P** to open settings.
 
 It is a single C program with no dependencies beyond libc and libm. It draws straight into the 320×170 framebuffer and reads the built-in keyboard through evdev. It installs next to the stock launcher, replaces nothing until you tell it to, and can be switched back with one command.
 
@@ -32,6 +32,7 @@ This is a community project, not affiliated with M5Stack.
 - [Update](#update)
 - [Switch back to the stock launcher](#switch-back-to-the-stock-launcher)
 - [Uninstall](#uninstall)
+- [Customise the grid and tabs](#customise-the-grid-and-tabs)
 - [Keys](#keys)
 - [Files and settings](#files-and-settings)
 - [Troubleshooting](#troubleshooting)
@@ -45,12 +46,12 @@ The CardputerZero ships with APPLaunch. This launcher reads the same app list, s
 
 | | Stock launcher (APPLaunch 0.6) | This launcher |
 |---|---|---|
-| Home screen | Carousel, three apps visible, one at a time in focus | Grid of 10 tiles per page, 5 × 2 |
+| Home screen | Carousel, three apps visible, one at a time in focus | 5 × 2 by default, adjustable from 2 × 1 to 6 × 3 |
 | Starting an app | Arrow to it, one app per key press, then Enter | Number keys **1 … 0** start a tile directly; arrows and Enter work too |
 | Finding an app | Scroll through the carousel | **Space** opens search: matches name, description, package and category, ignores case and accents, and also finds settings |
 | Search learns | No | The app you start for a query moves to the top next time |
 | Favourites | No | ★ tab with 10 fixed slots; empty slots fill with your most used apps (can be turned off) |
-| Groups | No | Tabs for All, Radio, Tools, Games, System; from the app's `Categories=` with a built-in mapping, changeable per app |
+| Groups | No | All apps plus up to eight category tabs. Rename, reorder or hide tabs and assign apps individually. |
 | Order | Installation time | A–Z, most used or recently used (**S** switches); new, never started apps are marked |
 | Hide, pin, recategorise | Hide and reorder in the settings, away from the app | **TAB** on the app: pin to a slot, category, hide, info, uninstall |
 | Uninstall an app | App Store | App menu → Uninstall (asks for your sudo password) |
@@ -154,6 +155,26 @@ systemctl --user disable cardputerzero-launcher.service
 systemctl --user enable --now APPLaunch.service
 ```
 
+## Customise the grid and tabs
+
+Open **Settings → Look** to set the number of columns (2–6) and rows (1–3). Use **Z/C** to change a value. Press **OK** on a grid option to preview the result, then any key to return. Changes are saved as you go.
+
+| 3 × 1, minimal | 4 × 3, glass | 6 × 3, selected label only |
+|---|---|---|
+| ![Wide tiles with descriptions](screenshots/grid-3x1.png) | ![Twelve apps on a page](screenshots/grid-4x3.png) | ![Compact grid with one label](screenshots/grid-6x3.png) |
+
+**Start tab** opens favourites, All or the last tab you used. You can also change the tile style, labels, number badges, background dimming and accent colour. **Reset look to defaults** restores the original grid and theme, sort order and automatic filling of empty slots.
+
+| Look | Apps | Tabs & categories |
+|---|---|---|
+| ![Grid controls](screenshots/look.png) | ![App settings](screenshots/apps.png) | ![Category list](screenshots/tabs.png) |
+
+Open **Settings → Apps → Tabs & categories** and choose **+ Add category**. Type a name and press **OK**. In **Assign apps**, press **OK** to move an app into the category. Each app belongs to one category. Tabs with no visible apps stay out of the header unless you set **Show in header** to **always**. Hiding a tab leaves its apps in All. Assigning a hidden app keeps it hidden. Use **Settings → Apps → Visibility** to show it.
+
+| Edit a category | Assign apps | Custom tab |
+|---|---|---|
+| ![Name, visibility and tab position](screenshots/edit-tab.png) | ![Calculator assigned to the dev tab](screenshots/assign.png) | ![The dev tab with Calculator](screenshots/custom.png) |
+
 ## Keys
 
 In the grid:
@@ -161,7 +182,7 @@ In the grid:
 | Key | Action |
 |---|---|
 | F X Z C, or fn + F X Z C (arrows) | Move the selection; at the edge, go to the next page |
-| 1 … 0 | Start the tile on this page |
+| 1 … 0 | On ★, start the fixed favourite slot, even on another page. Elsewhere, start one of the first ten tiles on this page. Use arrows and OK for the rest. |
 | OK (Enter) | Start the selected app; on an empty ★ slot, choose an app for it |
 | Space | Search |
 | Q / E | Previous / next tab |

@@ -40,4 +40,7 @@ shot p x ok 40-settings-sound.png
 shot p x x x x x x ok x x ok 41-settings-timezone.png
 shot p x x x ok left x right esc esc e 42-grid-4x3.png
 shot p x x x ok left left x left x left esc esc e 43-grid-3x1-minimal.png
-shot p x x x x ok x ok 44-settings-tabs.png ok d e v ok 45-settings-tab-edit.png x x x ok ok 46-settings-tab-apps.png esc esc esc esc esc q 47-custom-tab-grid.png
+shot p x x x x ok x ok 44-settings-tabs.png ok d e v ok sleep:1.6 45-settings-tab-edit.png x x x ok ok 46-settings-tab-apps.png esc esc esc esc esc q 47-custom-tab-grid.png
+shot p x x x ok right x right x x right esc esc e 48-grid-6x3-selected.png
+shot p x x x ok left ok 49-grid-preview.png
+shot p x x x x ok x x ok ok esc f ok ok d e v ok sleep:1.6 x x x ok ok 50-hidden-assignment.png esc 51-hidden-count.png
