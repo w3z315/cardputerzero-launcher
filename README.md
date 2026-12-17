@@ -27,6 +27,7 @@ This is a community project, not affiliated with M5Stack.
 ## Contents
 
 - [Compared with the stock launcher](#compared-with-the-stock-launcher)
+- [Resource usage](#resource-usage)
 - [Install](#install)
 - [Make it the default launcher](#make-it-the-default-launcher)
 - [Update](#update)
@@ -63,6 +64,31 @@ The CardputerZero ships with APPLaunch. This launcher reads the same app list, i
 | Made with | C++ and LVGL | C with direct framebuffer drawing |
 
 Brightness (fn+U/I), volume (fn+A/S/D), screenshots (fn+J) and ending a running app (hold ESC) work as in the stock launcher.
+
+## Resource usage
+
+The [v0.7.0 arm64 package](https://github.com/w3z315/cardputerzero-launcher/releases/tag/v0.7.0) is **183 KiB** to download. Debian reports **556 KiB** installed.
+
+We measured the launcher process on one CardputerZero running Debian 13.7 with `0.7.0~rc2` as the default launcher. Each row covers one minute with no input and no app open. Memory values are medians of one-second samples. CPU usage is the average over the minute.
+
+| State | RAM (PSS) | RAM (RSS) | Swap | CPU (one core) |
+|---|---:|---:|---:|---:|
+| 5 × 2 home screen just after boot | 0.70 MiB | 2.09 MiB | 1.21 MiB | 0.62% |
+| Locked, display off | 1.05 MiB | 2.44 MiB | 1.09 MiB | 0.02% |
+
+**PSS** counts private RAM plus the launcher's share of shared pages. **RSS** counts those shared pages in full. Don't add the two. The device used compressed swap (zram). As pages moved to swap, RSS on the home screen ranged from 1.65 to 3.69 MiB. The swap column shows the size before compression.
+
+<details>
+<summary>Check memory on your CardputerZero</summary>
+
+If the launcher is running as your default, run these commands as your normal user. They show a single snapshot. Your app list, wallpaper and other activity can change the numbers.
+
+```sh
+pid=$(systemctl --user show -p MainPID --value cardputerzero-launcher.service)
+awk '/^(Pss|Rss|Swap):/ {printf "%s %.2f MiB\n", $1, $2 / 1024}' "/proc/$pid/smaps_rollup"
+```
+
+</details>
 
 ## Install
 
