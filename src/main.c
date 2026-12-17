@@ -5,6 +5,7 @@
 #include "ui.h"
 #include "settings.h"
 #include <errno.h>
+#include <math.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
@@ -237,6 +238,8 @@ static int repeatable(int code)
     }
 }
 
+static long long earlier(long long a, long long b) { return a < b ? a : b; }
+
 // ---------------------------------------------------------------- main
 int main(int argc, char **argv)
 {
@@ -268,7 +271,6 @@ int main(int argc, char **argv)
     if (opt_layout == 1) return layout_check();
     if (opt_layout == 2) return hint_check();
     read_battery();
-    hdr_status_refresh();
     if (cfg == CFG_BROKEN) show_toast("Settings damaged · defaults loaded");
     int dt = g_cfg.dark_time >= 0 ? g_cfg.dark_time : g_al_dark_time >= 0 ? g_al_dark_time : 60;
     dark_ms = dt * 1000LL;
@@ -284,7 +286,7 @@ int main(int argc, char **argv)
     if (kbd_open(opt_grab)) { kbd_missing = 1; fprintf(stderr, "cardputerzero-launcher: keyboard not found\n"); }
 
     int dirty = 1, last_min = -1, swallow = -1, tab_held = 0;
-    long long tab_down = 0, kbd_retry = 0;
+    long long tab_down = 0, kbd_retry = 0, hdr_next = 0;
     last_input = now_ms();
     while (!g_quit) {
         long long now = now_ms();
@@ -292,8 +294,11 @@ int main(int argc, char **argv)
         const char *lk = g_cfg.lock[0] ? g_cfg.lock : "auto";
         int lock_auto = !strcmp(lk, "auto"), lock_off = !strcmp(lk, "off");
         if (!settings_preloading()) reap_children();
-        time_t t = time(NULL);
-        int min = localtime(&t)->tm_min;
+        struct timespec wall;
+        clock_gettime(CLOCK_REALTIME, &wall);
+        struct tm *tm = localtime(&wall.tv_sec);
+        int min = tm->tm_min;
+        long long clock_next = now + (60 - tm->tm_sec) * 1000 - wall.tv_nsec / 1000000;
         if (min != last_min) { last_min = min; dirty = 1; }
         if (now >= batt_next) { int p = batt_pct, c = batt_chg; read_battery(); dirty |= p != batt_pct || c != batt_chg; }
         {   // self-check: a lock screen that stays lit longer than intended is logged once
@@ -327,8 +332,8 @@ int main(int argc, char **argv)
         if (now < toast_until && !toast_shown) { toast_shown = 1; dirty = 1; }
         if (osd_shown && now >= osd_until) { osd_shown = 0; dirty = 1; }
         if (now < osd_until && !osd_shown) { osd_shown = 1; dirty = 1; }
-        static long long hdr_next;
-        if (now >= hdr_next) {
+        if (big_note_until && now >= big_note_until) { big_note_until = 0; dirty = 1; }
+        if (!screen_off && !g_locked && now >= hdr_next) {
             hdr_next = now + 5000;
             int w = hdr_wifi, b = hdr_bt, p5 = hdr_5v, ad = hdr_adb;
             hdr_status_refresh();
@@ -366,29 +371,38 @@ int main(int argc, char **argv)
         if (!screen_off && settings_tick()) dirty = 1;
         if (dirty && !screen_off) { render(now); dirty = 0; }
 
-        int timeout = 1000 - (int)(now % 1000);
-        if (screen_id() == S_SEARCH) timeout = 530 - (int)(now % 530);
-        if (now < toast_until && toast_until - now < timeout) timeout = (int)(toast_until - now) + 5;
-        if (now < osd_until && osd_until - now < timeout) timeout = (int)(osd_until - now) + 5;
-        if (tab_down && !tab_held) timeout = 50;
-        if (opt_standalone && now - started < 30000 && timeout > 500) timeout = 500;
-        if (!screen_off && !dimmed && !g_locked && dark_ms > 0) {
-            long long left = dark_ms - (now - last_input);
-            if (left < timeout) timeout = left > 0 ? (int)left : 0;
-        }
-        if (dimmed) {
-            long long left = dim_ms - (now - dim_since);
-            if (left < timeout) timeout = left > 0 ? (int)left : 0;
-        }
-        if (g_locked && !screen_off) {
-            long long left = lock_vis_until - now;
-            if (left < timeout) timeout = left > 0 ? (int)left : 0;
+        // Input and D-Bus wake poll directly. Only schedule work that can affect the
+        // current display, keeping the battery and keyboard checks alive in the dark.
+        long long next = batt_next;
+        if (kbd_missing) next = earlier(next, kbd_retry);
+        if (tab_down && !tab_held) next = earlier(next, now + 50);
+        if (!screen_off && opt_standalone && now - started < 30000) next = earlier(next, next_paint);
+        if (crit_active) {
+            next = earlier(next, crit_until);
+            next = earlier(next, now + 1000 - now % 1000);
+        } else if (!screen_off) {
+            next = earlier(next, clock_next);
+            if (now < osd_until) next = earlier(next, osd_until);
+            if (g_locked) next = earlier(next, lock_vis_until);
+            else {
+                next = earlier(next, hdr_next);
+                if (dimmed) next = earlier(next, dim_since + dim_ms);
+                else if (dark_ms > 0) next = earlier(next, last_input + dark_ms);
+                if (now < toast_until) next = earlier(next, toast_until);
+                if (now < big_note_until) next = earlier(next, big_note_until);
+                if (screen_id() == S_SEARCH) next = earlier(next, now + 530 - now % 530);
+                // settings_tick polls the updater and the Bluetooth device list.
+                if (screen_id() == S_SETTINGS && (st_page == P_SYSTEM || st_page == P_UPDATES ||
+                    st_page == P_BT || st_page == P_BTSCAN)) next = earlier(next, now + 1000);
+            }
         }
         struct pollfd pfds[2] = {{kbd_fd, POLLIN, 0}, {-1, 0, 0}};
         static double cs = -1;
         if (cs < 0) { const char *e = getenv("LAUNCHER_CLOCK_SCALE"); cs = e && atof(e) > 0 ? atof(e) : 1; }
         pfds[1].fd = bt_fd(&pfds[1].events);   // Bluetooth (D-Bus), once a Bluetooth page was opened
-        int r = poll(pfds, 2, (int)(timeout / cs));
+        if (g_quit) break;
+        long long left = next - now_ms();
+        int r = poll(pfds, 2, left <= 0 ? 0 : (int)ceil(left / cs));
         if (bt_process()) dirty = 1;
         struct pollfd pfd = pfds[0];
         if (r > 0 && !(pfd.revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) continue;
@@ -416,6 +430,7 @@ int main(int argc, char **argv)
             if (screen_off) {   // wake only; the key itself does nothing else
                 if (ev.value == 1) {
                     if (g_locked) { lock_armed = 0; lock_vis_until = now_ms() + lock_off_ms(); }
+                    else { hdr_status_refresh(); hdr_next = now_ms() + 5000; }
                     screen_off = 0;          // let render() draw while the panel is still dark …
                     render(now_ms());
                     screen_off = 1;

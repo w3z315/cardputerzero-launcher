@@ -155,6 +155,45 @@ def flow_battery(binary):
         r.close()
 
 
+def flow_idle(binary):
+    # Accelerate idle timers without changing the keyboard or the wall clock.
+    r = Run(binary, battery=None, config='{"dark_time":5,"dim_time":2,"off_time":4}',
+            env={"LAUNCHER_CLOCK_SCALE": "10"})
+    try:
+        dark = r.wait_for(lambda: r.state().get("screen") == "off" and r.state().get("locked") == "1")
+        check("idle grid locks and goes dark", dark, r.state())
+        if not dark:
+            return
+
+        def switches():
+            with open(f"/proc/{r.sim.proc.pid}/status") as f:
+                return next(int(line.split()[1]) for line in f if line.startswith("voluntary_ctxt_switches:"))
+
+        start = switches()
+        time.sleep(1.2)   # 12 launcher seconds, well below the 30 s battery interval
+        count = switches() - start
+        check("no one-second polling in the dark", count <= 3, count)
+
+        supply = os.path.join(r.tmp, "sysroot", "sys", "class", "power_supply", "test")
+        os.makedirs(supply)
+        for key, value in (("capacity", "3"), ("status", "Discharging"), ("type", "Battery")):
+            with open(os.path.join(supply, key), "w") as f:
+                f.write(value)
+        check("low battery wakes a dark screen", r.wait_for(lambda: r.state().get("crit") == "1")
+              and r.state().get("screen") == "on", r.state())
+        with open(os.path.join(supply, "status"), "w") as f:
+            f.write("Charging")
+        check("charger cancels the countdown while locked",
+              r.wait_for(lambda: "charging or above the threshold" in r.text("launcher.log")), r.state())
+        check("lock goes dark again", r.wait_for(lambda: r.state().get("screen") == "off"), r.state())
+        r.sim.key(K["enter"])
+        st = r.state()
+        check("first key wakes the lock screen without unlocking", st.get("screen") == "on"
+              and st.get("locked") == "1" and st.get("app") == "-", st)
+    finally:
+        r.close()
+
+
 def flow_broken_config(binary):
     r = Run(binary, config='{"version": 1, "favorites": [')
     try:
@@ -395,7 +434,7 @@ def main():
         if not os.access(b, os.X_OK):
             ap.error("%s not found, run make first" % b)
     static_checks(binary)
-    for flow in (flow_settings_sudo, flow_lock_mode, flow_battery, flow_broken_config, flow_bluetooth,
+    for flow in (flow_settings_sudo, flow_lock_mode, flow_battery, flow_idle, flow_broken_config, flow_bluetooth,
                  flow_quick_controls, flow_device_keys_and_reload, flow_sound_tz_shift,
                  flow_grid_customization, flow_custom_tabs, flow_grid_persistence):
         try:

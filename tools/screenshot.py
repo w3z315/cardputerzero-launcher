@@ -204,6 +204,8 @@ class Sim:
                    LAUNCHER_NMCLI="/bin/true", LAUNCHER_WPCTL=os.path.join(fakebin, "wpctl"),
                    LAUNCHER_SUDO=os.path.join(fakebin, "sudo"), LAUNCHER_DPKG_QUERY=os.path.join(fakebin, "dpkg-query"),
                    LAUNCHER_FAKEBIN=fakebin, LAUNCHER_SYSROOT=sysroot, XDG_RUNTIME_DIR=tmp)
+        if battery is None:   # use the test's power_supply files under LAUNCHER_SYSROOT
+            del env["LAUNCHER_SIM_BATTERY"]
         env.update(env_extra or {})
         self.log = open(os.path.join(tmp, "launcher.log"), "w")
         cmd = [binary]

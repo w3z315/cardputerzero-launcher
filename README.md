@@ -4,9 +4,11 @@
 [![Latest release](https://img.shields.io/github/v/release/w3z315/cardputerzero-launcher)](https://github.com/w3z315/cardputerzero-launcher/releases/latest)
 [![MIT licence](https://img.shields.io/github/license/w3z315/cardputerzero-launcher)](LICENSE)
 
-A keyboard-first app launcher for the [M5Stack CardputerZero](https://docs.m5stack.com/en/CardputerZero). Choose your grid, organise apps into tabs and launch favourites with the number keys. Press **Space** to search or **P** to open settings.
+A keyboard-first launcher for the [M5Stack CardputerZero](https://docs.m5stack.com/en/CardputerZero) that works on the **stock M5Stack system**. [Install one Debian package](#install) and try it as an app. Keep your SD card, installed apps and APPLaunch settings. You can [make it the default](#make-it-the-default-launcher) or [switch back](#switch-back-to-the-stock-launcher) with one command.
 
-The launcher is a single C program that draws straight into the 320×170 framebuffer and reads the built-in keyboard through evdev. It links against libc and libm and loads `libsystemd.so.0` for Bluetooth. It installs next to the stock launcher, replaces nothing until you tell it to, and can be switched back with one command.
+Choose a [grid and tabs](#customise-the-grid-and-tabs) that fit your apps. On ★, your ten favourites keep their number keys even when they span several pages. Press **Space** to search apps and settings, **D** for quick controls or **P** for settings.
+
+The launcher is a single C program that draws straight into the 320×170 framebuffer and reads the built-in keyboard through evdev. It links against libc and libm and loads `libsystemd.so.0` for Bluetooth. See [resource usage](#resource-usage) for measurements on a CardputerZero.
 
 This is a community project, not affiliated with M5Stack.
 
@@ -77,6 +79,8 @@ We measured the launcher process on one CardputerZero running Debian 13.7 with `
 | Locked, display off | 1.05 MiB | 2.44 MiB | 1.09 MiB | 0.02% |
 
 **PSS** counts private RAM plus the launcher's share of shared pages. **RSS** counts those shared pages in full. Don't add the two. The device used compressed swap (zram). As pages moved to swap, RSS on the home screen ranged from 1.65 to 3.69 MiB. The swap column shows the size before compression.
+
+**Idle behaviour.** With the display off, the launcher waits for input, Bluetooth events or the next battery check. In a separate test on the same locked device, we counted **95 context switches with RC2's one-second timer and 12 with the new event loop**. Each build ran for 60 seconds. The counts include voluntary and involuntary switches across all launcher threads. Battery life was not measured.
 
 <details>
 <summary>Check memory on your CardputerZero</summary>
