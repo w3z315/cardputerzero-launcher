@@ -6,7 +6,7 @@
 
 A keyboard-first app launcher for the [M5Stack CardputerZero](https://docs.m5stack.com/en/CardputerZero). Choose your grid, organise apps into tabs and launch favourites with the number keys. Press **Space** to search or **P** to open settings.
 
-It is a single C program with no dependencies beyond libc and libm. It draws straight into the 320×170 framebuffer and reads the built-in keyboard through evdev. It installs next to the stock launcher, replaces nothing until you tell it to, and can be switched back with one command.
+The launcher is a single C program that draws straight into the 320×170 framebuffer and reads the built-in keyboard through evdev. It links against libc and libm and loads `libsystemd.so.0` for Bluetooth. It installs next to the stock launcher, replaces nothing until you tell it to, and can be switched back with one command.
 
 This is a community project, not affiliated with M5Stack.
 
@@ -42,12 +42,12 @@ This is a community project, not affiliated with M5Stack.
 
 ## Compared with the stock launcher
 
-The CardputerZero ships with APPLaunch. This launcher reads the same app list, so every app from the App Store or your own `.deb` appears in both. What differs:
+The CardputerZero ships with APPLaunch. This launcher reads the same app list, including apps installed from the App Store or your own `.deb`. It respects APPLaunch’s hidden apps by default. Change their visibility in **Settings → Apps → Visibility** without affecting APPLaunch.
 
 | | Stock launcher (APPLaunch 0.6) | This launcher |
 |---|---|---|
 | Home screen | Carousel, three apps visible, one at a time in focus | 5 × 2 by default, adjustable from 2 × 1 to 6 × 3 |
-| Starting an app | Arrow to it, one app per key press, then Enter | Number keys **1 … 0** start a tile directly; arrows and Enter work too |
+| Starting an app | Arrow to it, one app per key press, then Enter | Press **1 … 0** for a favourite slot or one of the first ten tiles on a page. Use arrows and Enter for any tile. |
 | Finding an app | Scroll through the carousel | **Space** opens search: matches name, description, package and category, ignores case and accents, and also finds settings |
 | Search learns | No | The app you start for a query moves to the top next time |
 | Favourites | No | ★ tab with 10 fixed slots; empty slots fill with your most used apps (can be turned off) |
@@ -60,7 +60,7 @@ The CardputerZero ships with APPLaunch. This launcher reads the same app list, s
 | Settings | Inside the launcher | Own settings for display & lock, sound (including audio output), Wi-Fi, Ethernet & Bluetooth, look, apps, system (updates, date/time/timezone, 5 V EXT/Grove, ADB, restart/power off), licences and device info; **D** opens Quick controls, **fn+H** shows key help |
 | Built-in CLI/SSH pages | Inside the launcher | Not built in; the **Old launcher** option in Settings opens APPLaunch if needed |
 | Apps with `Terminal=true` | Supported | Not yet |
-| Made with | C++ and LVGL | C, direct framebuffer drawing, no libraries |
+| Made with | C++ and LVGL | C with direct framebuffer drawing |
 
 Brightness (fn+U/I), volume (fn+A/S/D), screenshots (fn+J) and ending a running app (hold ESC) work as in the stock launcher.
 
@@ -78,7 +78,7 @@ You need a CardputerZero with the stock system image (APPLaunch installed), a ne
 
    (`sudo dpkg -i …` works as well.)
 
-It now shows up as **Launcher** inside the stock launcher and runs like any other app: hold ESC for 1.5 seconds to leave it. Try it this way first. Nothing else on the device changes, apart from a small system service that hands the display over from the boot logo when this launcher is the default (it does nothing otherwise).
+Open **Launcher** from the stock launcher to try it. Hold ESC for 3 seconds to return to APPLaunch. Nothing else on the device changes, apart from a small system service that hands the display over from the boot logo when this launcher is the default (it does nothing otherwise).
 
 ## Make it the default launcher
 
@@ -96,10 +96,10 @@ sh /usr/share/cardputerzero-launcher/launcher-switch.sh status
 
 ## Update
 
-Download the new `.deb` from the [releases](https://github.com/w3z315/cardputerzero-launcher/releases) and install it over the old one. Your favourites and settings are kept.
+Download the arm64 package from the [latest release](https://github.com/w3z315/cardputerzero-launcher/releases/latest) and install it over the old one. Your favourites and settings are kept. For v0.7.0, run the following command on the device.
 
 ```sh
-sudo apt install ./cardputerzero-launcher_<new-version>_arm64.deb
+sudo apt install ./cardputerzero-launcher_0.7.0_arm64.deb
 ```
 
 If it is your default launcher, restart it to load the new version (or reboot):
@@ -108,7 +108,7 @@ If it is your default launcher, restart it to load the new version (or reboot):
 systemctl --user restart cardputerzero-launcher.service
 ```
 
-The version is shown at the bottom right of the key help (fn+H) and by `cardputerzero-launcher --version`.
+The version is shown at the bottom right of the key help (fn+H) and by `/usr/share/APPLaunch/bin/cardputerzero-launcher --version`.
 
 > [!NOTE]
 > A system update that upgrades the `applaunch` package turns APPLaunch back on. Run `launcher-switch.sh install` again afterwards.
@@ -157,19 +157,21 @@ systemctl --user enable --now APPLaunch.service
 
 ## Customise the grid and tabs
 
-Open **Settings → Look** to set the number of columns (2–6) and rows (1–3). Use **Z/C** to change a value. Press **OK** on a grid option to preview the result, then any key to return. Changes are saved as you go.
+Open **Settings → Look** to set the number of columns (2–6) and rows (1–3). Use **Z/C** to change a value. Press **OK** on Columns, Rows, Tile style, Tile labels, Key numbers or Accent colour to preview the grid. Press any key to return. Changes are saved as you go.
 
 | 3 × 1, minimal | 4 × 3, glass | 6 × 3, selected label only |
 |---|---|---|
 | ![Wide tiles with descriptions](screenshots/grid-3x1.png) | ![Twelve apps on a page](screenshots/grid-4x3.png) | ![Compact grid with one label](screenshots/grid-6x3.png) |
 
-**Start tab** opens favourites, All or the last tab you used. You can also change the tile style, labels, number badges, background dimming and accent colour. **Reset look to defaults** restores the original grid and theme, sort order and automatic filling of empty slots.
+**Start tab** opens favourites, All or the last tab you used. Choose glass, solid, outline or minimal tiles. You can show labels only on the selected tile and hide number badges without disabling the keys. Adjust the background and accent colour under **Theme**. **Reset look to defaults** restores the original grid and theme, sort order and automatic filling of empty slots.
 
 | Look | Apps | Tabs & categories |
 |---|---|---|
 | ![Grid controls](screenshots/look.png) | ![App settings](screenshots/apps.png) | ![Category list](screenshots/tabs.png) |
 
-Open **Settings → Apps → Tabs & categories** and choose **+ Add category**. Type a name and press **OK**. In **Assign apps**, press **OK** to move an app into the category. Each app belongs to one category. Tabs with no visible apps stay out of the header unless you set **Show in header** to **always**. Hiding a tab leaves its apps in All. Assigning a hidden app keeps it hidden. Use **Settings → Apps → Visibility** to show it.
+Open **Settings → Apps → Tabs & categories** and choose **+ Add category**. Type a name and press **OK**. In **Assign apps**, press **OK** to move an app into the category.
+
+You can have up to eight categories, including the four defaults. Select a category to rename it or change its **Tab position**. Each app belongs to one category. Tabs with no visible apps stay out of the header unless you set **Show in header** to **always**. Hiding a tab leaves its apps in All. Assigning a hidden app keeps it hidden. Use **Settings → Apps → Visibility** to show it.
 
 | Edit a category | Assign apps | Custom tab |
 |---|---|---|
@@ -191,13 +193,13 @@ In the grid:
 | P | Settings |
 | TAB | App menu: pin to a slot, category, hide, info, sort order, uninstall |
 | TAB held 3 s | Lock (TAB, then Enter unlocks) |
-| ESC | Back to ★, slot 1 |
+| ESC | Return to ★. On ★, select slot 1. |
 | ⌫ | Select the app you started last |
 | fn+H | Key help |
 
 In search: type to filter, fn+F / fn+X to choose a hit, fn+L / fn+M to jump three hits, OK to start, TAB for the hit's app menu, ESC to close.
 
-Everywhere (also while an app is running, and brightness/audio on the lock screen):
+Brightness, audio and screenshot keys also work on the lock screen and while an app is running.
 
 | Key | Action |
 |---|---|
@@ -205,14 +207,15 @@ Everywhere (also while an app is running, and brightness/audio on the lock scree
 | fn+A | Mute / unmute |
 | fn+S / fn+D | Volume down / up |
 | fn+J | Screenshot to `~/Pictures/Screenshots/` |
-| ESC held 1.5 s | End the running app and return |
+| ESC held 1.5 s | End the running app and return to the grid |
+| ESC held 3 s | Return to APPLaunch when running inside it |
 
 ## Files and settings
 
 | Path | What |
 |---|---|
 | `/usr/share/APPLaunch/applications/*.desktop` | The app list, shared with the stock launcher. Read only. |
-| `~/.config/cardputerzero-launcher/config.json` | Favourites, categories, hidden apps, sort order, look, lock and usage counters. Written by the settings; a damaged file is kept aside and defaults are loaded. |
+| `~/.config/cardputerzero-launcher/config.json` | Favourites, grid layout, tabs, app assignments, hidden apps, sort order, theme, lock and usage counters. Written by the settings; a damaged file is kept aside and defaults are loaded. |
 | `~/.config/cardputerzero/config.json` | APPLaunch's settings. Read for defaults (brightness, idle time, hidden apps), never written. |
 | `~/Pictures/Sperrbilder/*.png` | Your own lock screen pictures, chosen in Settings → Look. |
 | `~/Pictures/Screenshots/` | Screenshots taken with fn+J. |
@@ -254,7 +257,7 @@ On the device itself (needs `gcc` and `make`):
 make deb
 ```
 
-The version comes from `src/main.c`; `./build.sh 0.6.0` or `make deb VERSION=0.6.0` override it.
+The package version defaults to the version in `src/main.c`. Run `./build.sh 0.7.0` or `make deb VERSION=0.7.0` to set the package version explicitly. This leaves the version shown in the launcher unchanged.
 
 `make` alone builds a binary for the machine you are on. On a Linux PC you can run checks and take screenshots in the simulator without a device:
 
