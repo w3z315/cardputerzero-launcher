@@ -25,7 +25,9 @@ static unsigned rnd(unsigned n) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng 
 
 static const char *const DICT[] = {"{", "}", "[", "]", "\"", ",", ":", "null", "true", "false", "-1", "1e999",
     "\\u00", "\\", "\"favorites\"", "\"hidden\"", "\"categories\"", "\"counts\"", "\"picks\"", "\"sort\"",
-    "\"lock\"", "\"wallpaper\"", "\"version\"", "\n", "=", "[Desktop Entry]", "Name=", "Exec=", "Icon=",
+    "\"lock\"", "\"wallpaper\"", "\"version\"", "\"grid_cols\"", "\"grid_rows\"", "\"tile_style\"",
+    "\"tile_labels\"", "\"tile_digits\"", "\"start_tab\"", "\"wall_dim\"", "\"tabs\"", "\"tabs_always\"",
+    "\"tabs_hidden\"", "\n", "=", "[Desktop Entry]", "Name=", "Exec=", "Icon=",
     "Categories=", "Terminal=true", "NoDisplay=true", ";", "\xc3\xa4", "\xff", "\0"};
 
 static size_t mutate(char *buf, size_t n)

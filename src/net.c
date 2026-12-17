@@ -49,7 +49,8 @@ void nm_load_saved(void)
     const char *a[] = {"-t", "-f", "NAME,UUID,TYPE", "con", "show", NULL};
     nw_nsaved = 0;
     if (nm_run(a, out, sizeof out, 8000)) return;
-    for (char *l = strtok(out, "\n"); l && nw_nsaved < 16; l = strtok(NULL, "\n")) {
+    char *sp = NULL;
+    for (char *l = strtok_r(out, "\n", &sp); l && nw_nsaved < 16; l = strtok_r(NULL, "\n", &sp)) {
         char *f[4];
         if (nm_fields(l, f, 4) < 3 || strcmp(f[2], "802-11-wireless")) continue;
         snprintf(nw_saved[nw_nsaved].ssid, 64, "%s", f[0]);
@@ -66,7 +67,8 @@ void nm_scan(int rescan)
     nw_n = 0;
     nm_load_saved();
     if (nm_run(a, out, sizeof out, 10000)) return;
-    for (char *l = strtok(out, "\n"); l && nw_n < 32; l = strtok(NULL, "\n")) {
+    char *sp = NULL;
+    for (char *l = strtok_r(out, "\n", &sp); l && nw_n < 32; l = strtok_r(NULL, "\n", &sp)) {
         char *f[5];
         if (nm_fields(l, f, 5) < 4 || !f[1][0]) continue;
         int dup = -1;
@@ -95,7 +97,8 @@ void nm_info(netinfo_t *ni)
     if (!nm_run(r, out, sizeof out, 5000)) ni->wifi_on = !strncmp(out, "enabled", 7);
     const char *a[] = {"-t", "-f", "GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS", "dev", "show", "wlan0", NULL};
     if (nm_run(a, out, sizeof out, 5000)) return;
-    for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) {
+    char *sp = NULL;
+    for (char *l = strtok_r(out, "\n", &sp); l; l = strtok_r(NULL, "\n", &sp)) {
         char *v = strchr(l, ':');
         if (!v) continue;
         *v++ = 0;
@@ -113,7 +116,8 @@ int nm_eth_state(char *out, size_t cap)
     const char *a[] = {"-t", "-f", "DEVICE,STATE", "dev", "status", NULL};
     snprintf(out, cap, "–");
     if (nm_run(a, buf, sizeof buf, 5000)) return -1;
-    for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n")) {
+    char *sp = NULL;
+    for (char *l = strtok_r(buf, "\n", &sp); l; l = strtok_r(NULL, "\n", &sp)) {
         char *f[3];
         if (nm_fields(l, f, 3) >= 2 && !strcmp(f[0], "eth0")) {
             snprintf(out, cap, "%s", !strcmp(f[1], "unavailable") ? "no cable" : !strcmp(f[1], "connected") ? "connected" : f[1]);
@@ -157,8 +161,8 @@ int nm_connect(const char *ssid, const char *pw, int hidden, char *msg, size_t c
         if (file[0]) unlink(file);
     }
     if (!rc) { snprintf(msg, cap, "Connected to %s", ssid); return 0; }
-    char *last = NULL;
-    for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) if (*l) last = l;
+    char *last = NULL, *sp = NULL;
+    for (char *l = strtok_r(out, "\n", &sp); l; l = strtok_r(NULL, "\n", &sp)) if (*l) last = l;
     if (last && (strstr(last, "Secrets were required") || strstr(last, "password"))) { snprintf(msg, cap, "Password wrong or required"); return 2; }
     snprintf(msg, cap, "Not connected: %s", last ? last : "nmcli reported an error");
     return -1;

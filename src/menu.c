@@ -87,7 +87,7 @@ void draw_menu(void)
         }
         uint32_t c = C_TEXT;
         int tb = rh == 19 ? 13 : rh == 16 ? 12 : 11;
-        char txt[64], right[24] = "";
+        char txt[64], right[40] = "";
         switch (item) {
         case MI_SLOT:
             if (menu_sugg_slot >= 0 && !menu_pick) { snprintf(txt, sizeof txt, "Pin as favourite"); break; }
@@ -98,7 +98,7 @@ void draw_menu(void)
         case MI_UNFAV: snprintf(txt, sizeof txt, "Remove from favourites"); break;
         case MI_CAT:
             snprintf(txt, sizeof txt, "Category");
-            snprintf(right, sizeof right, "‹ %s ›", CAT_NAMES[a->cat]);
+            snprintf(right, sizeof right, "‹ %s ›", cat_name(a->cat));
             break;
         case MI_HIDE: snprintf(txt, sizeof txt, app_hidden(a) ? "Unhide" : "Hide"); break;
         case MI_INFO: snprintf(txt, sizeof txt, "Info"); break;

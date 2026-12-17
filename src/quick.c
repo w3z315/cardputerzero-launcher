@@ -17,6 +17,7 @@ static int q_confirm;          // 0 = none, 1 = yes/no (q_confirm_item), 2 = pow
 static int q_confirm_item, q_confirm_sel;
 static long long q_confirm_opened;
 static netinfo_t q_net;
+static int q_ext5v, q_grove5v;
 static int q_vol = -1, q_muted;
 static int q_flight_prev_wifi, q_flight_prev_bt;
 
@@ -28,9 +29,10 @@ static void q_refresh(void)
     if (q_vol >= 0) g_audio_muted = q_muted;
     char p[300], v[16];
     read_line(sys_path("/sys/class/leds/ext_5v_out/brightness", p, sizeof p), v, sizeof v);
-    sy.ext5v = v[0] ? atoi(v) > 0 : -1;
+    q_ext5v = v[0] ? atoi(v) > 0 : -1;
     read_line(sys_path("/sys/class/leds/grove_5v_out/brightness", p, sizeof p), v, sizeof v);
-    sy.grove5v = v[0] ? atoi(v) > 0 : -1;
+    q_grove5v = v[0] ? atoi(v) > 0 : -1;
+    st_invalidate_controls();
     hdr_status_refresh();
 }
 
@@ -74,13 +76,13 @@ static void q_tile_info(int i, const char **title, char *sub, size_t cap, int *a
         break;
     case Q_EXT5V:
         *title = "5 V EXT";
-        *active = sy.ext5v == 1;
-        snprintf(sub, cap, sy.ext5v < 0 ? "–" : sy.ext5v ? "on" : "off");
+        *active = q_ext5v == 1;
+        snprintf(sub, cap, q_ext5v < 0 ? "–" : q_ext5v ? "on" : "off");
         break;
     case Q_GROVE5V:
         *title = "5 V Grove";
-        *active = sy.grove5v == 1;
-        snprintf(sub, cap, sy.grove5v < 0 ? "–" : sy.grove5v ? "on" : "off");
+        *active = q_grove5v == 1;
+        snprintf(sub, cap, q_grove5v < 0 ? "–" : q_grove5v ? "on" : "off");
         break;
     case Q_SOUND:
         *title = "Sound";
@@ -110,8 +112,8 @@ static const char *q_confirm_msg(int item)
     case Q_WIFI: return q_net.wifi_on ? "Turn Wi-Fi off?\nSSH over Wi-Fi will drop." : "Turn Wi-Fi on?";
     case Q_BT: return bta.powered ? "Turn Bluetooth off?" : "Turn Bluetooth on?";
     case Q_FLIGHT: return q_flight_active() ? "Turn flight mode off?\nRe-enables Wi-Fi / Bluetooth." : "Turn flight mode on?\nTurns Wi-Fi and Bluetooth off.";
-    case Q_EXT5V: return sy.ext5v ? "Turn 5 V on EXT off?" : "Turn 5 V on EXT on?\nFeeds the external header.";
-    case Q_GROVE5V: return sy.grove5v ? "Turn 5 V on Grove off?" : "Turn 5 V on Grove on?\nFeeds the Grove port.";
+    case Q_EXT5V: return q_ext5v ? "Turn 5 V on EXT off?" : "Turn 5 V on EXT on?\nFeeds the external header.";
+    case Q_GROVE5V: return q_grove5v ? "Turn 5 V on Grove off?" : "Turn 5 V on Grove on?\nFeeds the Grove port.";
     default: return "";
     }
 }
@@ -153,15 +155,15 @@ static void q_exec(int item)
         q_refresh();
         break;
     case Q_EXT5V:
-        if (sy.ext5v < 0) { show_toast("Not available"); break; }
-        if (led_set("ext_5v_out", !sy.ext5v)) show_toast("Cannot switch 5 V EXT");
-        else show_toast(sy.ext5v ? "5 V EXT off" : "5 V EXT on");
+        if (q_ext5v < 0) { show_toast("Not available"); break; }
+        if (led_set("ext_5v_out", !q_ext5v)) show_toast("Cannot switch 5 V EXT");
+        else show_toast(q_ext5v ? "5 V EXT off" : "5 V EXT on");
         q_refresh();
         break;
     case Q_GROVE5V:
-        if (sy.grove5v < 0) { show_toast("Not available"); break; }
-        if (led_set("grove_5v_out", !sy.grove5v)) show_toast("Cannot switch 5 V Grove");
-        else show_toast(sy.grove5v ? "5 V Grove off" : "5 V Grove on");
+        if (q_grove5v < 0) { show_toast("Not available"); break; }
+        if (led_set("grove_5v_out", !q_grove5v)) show_toast("Cannot switch 5 V Grove");
+        else show_toast(q_grove5v ? "5 V Grove off" : "5 V Grove on");
         q_refresh();
         break;
     case Q_SOUND: {
@@ -170,6 +172,7 @@ static void q_exec(int item)
         else {
             g_audio_muted = muted;
             q_vol = v; q_muted = muted;
+            st_cache_sound(v, muted);
             osd_show("Sound", v, muted);
         }
         break;
@@ -192,7 +195,7 @@ static void q_trigger(int item)
         return;
     }
     if (item == Q_BT && !bta.ok) { show_toast("Bluetooth not available"); return; }
-    if ((item == Q_EXT5V && sy.ext5v < 0) || (item == Q_GROVE5V && sy.grove5v < 0)) { show_toast("Not available"); return; }
+    if ((item == Q_EXT5V && q_ext5v < 0) || (item == Q_GROVE5V && q_grove5v < 0)) { show_toast("Not available"); return; }
     if (item == Q_WIFI && !q_net.wifi_on) { q_exec(Q_WIFI); return; }   // turning Wi-Fi on is safe
     q_confirm = 1;
     q_confirm_item = item;

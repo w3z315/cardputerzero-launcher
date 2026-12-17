@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,13 +36,22 @@ int run_cmd_ex(char *const argv[], const char *input, char *out, size_t cap, int
     int in[2], o[2];
     if (pipe2(in, O_CLOEXEC)) return -1;
     if (pipe2(o, O_CLOEXEC)) { close(in[0]); close(in[1]); return -1; }
+    // After fork another thread may hold libc locks. Prepare the environment before forking.
+    size_t count = 0;
+    while (environ[count]) count++;
+    char *env[count + 3];
+    size_t nenv = 0;
+    for (size_t i = 0; i < count; i++)
+        if (strncmp(environ[i], "LC_ALL=", 7) && strncmp(environ[i], "DEBIAN_FRONTEND=", 16))
+            env[nenv++] = environ[i];
+    env[nenv++] = "LC_ALL=C";
+    env[nenv++] = "DEBIAN_FRONTEND=noninteractive";
+    env[nenv] = NULL;
     pid_t pid = fork();
     if (pid < 0) { close(in[0]); close(in[1]); close(o[0]); close(o[1]); return -1; }
     if (pid == 0) {   // dup2 clears close-on-exec on 0, 1 and 2; everything else closes at exec
         dup2(in[0], 0); dup2(o[1], 1); dup2(o[1], 2);
-        setenv("LC_ALL", "C", 1);
-        setenv("DEBIAN_FRONTEND", "noninteractive", 1);
-        execv(argv[0], argv);
+        execve(argv[0], argv, env);
         _exit(127);
     }
     close(in[0]); close(o[1]);
@@ -56,18 +66,27 @@ int run_cmd_ex(char *const argv[], const char *input, char *out, size_t cap, int
     for (;;) {
         char buf[512];
         ssize_t r;
+        int eof = 0;
         while ((r = read(o[0], buf, sizeof buf)) > 0)
             for (ssize_t i = 0; i < r; i++) if (n + 1 < cap) { out[n++] = buf[i]; out[n] = 0; }
+        if (r == 0) eof = 1;
         if (done) break;
         if (waitpid(pid, &status, WNOHANG) == pid) { done = 1; continue; }   // one more read for the rest
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
-        if ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000 > timeout_ms) {
+        long long elapsed = (t.tv_sec - t0.tv_sec) * 1000LL + (t.tv_nsec - t0.tv_nsec) / 1000000LL;
+        if (elapsed > timeout_ms) {
             if (!keep_running) { kill(pid, SIGKILL); waitpid(pid, &status, 0); }
             close(o[0]);
             return -1;
         }
-        usleep(20000);
+        int rem = (int)(timeout_ms - elapsed);
+        if (eof) {
+            usleep(2000);   // stdout/stderr closed, child is exiting right now
+        } else {
+            struct pollfd pfd = {o[0], POLLIN, 0};
+            poll(&pfd, 1, rem > 50 ? 50 : rem);
+        }
     }
     close(o[0]);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
@@ -105,7 +124,8 @@ int pkg_info(const char *pkg, pkg_info_t *pi)
     pi->essential = !strcmp(ess, "yes") || !strcmp(prio, "required");
     char *a2[] = {(char *)dpkg_query(), "-L", (char *)pkg, NULL};
     if (run_cmd(a2, NULL, out, sizeof out, 15000) != 0) return 0;
-    for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) {
+    char *sp = NULL;
+    for (char *l = strtok_r(out, "\n", &sp); l; l = strtok_r(NULL, "\n", &sp)) {
         const char *b = strrchr(l, '/');
         size_t n = strlen(l);
         if (b && n > 8 && !strcmp(l + n - 8, ".desktop") && strstr(l, "/applications/") && pi->ndesktops < 8)
@@ -143,8 +163,8 @@ int pkg_remove(const char *pkg, const char *password, char *msg, size_t cap)
     }
     if (rc == 0) { snprintf(msg, cap, "removed"); return 0; }
     // last non-empty line of the output as the reason
-    char *last = NULL;
-    for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) if (*l) last = l;
+    char *last = NULL, *sp = NULL;
+    for (char *l = strtok_r(out, "\n", &sp); l; l = strtok_r(NULL, "\n", &sp)) if (*l) last = l;
     snprintf(msg, cap, "%s", rc < 0 ? "still running in the background" : last ? last : "dpkg reported an error");
     return -1;
 }

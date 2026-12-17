@@ -100,29 +100,45 @@ void center_note(const char *l1, const char *l2);
 void draw_name_line(int x, int base, const char *s, int maxw, uint32_t c, const char *hl);
 
 // ---- grid.c: tabs, the tile grid, favourites ----
-enum { TAB_FAV, TAB_ALL, TAB_N = 2 + CAT_N };
-extern const char *const TAB_LABEL[TAB_N];
+#define TAB_MAX (2 + CAT_MAX)
+enum { TAB_FAV, TAB_ALL };
 #define V_BEYOND (-2)   // view_at(): past the end of this tab
 #define V_EMPTY  (-1)   // empty favourite slot
 #define V_MISSING (-3)  // favourite slot naming an app that is not installed
-extern int tab, tab_page[TAB_N], tab_sel[TAB_N];
+extern int tab, tab_page[TAB_MAX], tab_sel[TAB_MAX];
 extern int view[512], nview;
 extern unsigned char view_sugg[512];   // ★ tab: slot shows a suggestion, not a saved favourite
 extern const char *const SORT_LABEL[3], *const SORT_KEY[3];
-// Tile layout, see grid.c
+// Tile layout, see grid.c (defaults: 5 cols x 2 rows = 60x64 tiles)
 #define TILE_W 60
 #define TILE_H 64
 #define TILE_TEXT_W 54   // 3 px padding each side
 #define TILE_ICON 32
 #define TILE_ICON_Y 5
+typedef struct {
+    int cols, rows, per_page;
+    int ox, oy, tile_w, tile_h, gap_x, gap_y;
+    int text_w, icon_sz, icon_y, max_lines;
+} grid_geom_t;
 typedef struct { const font_t *f; int lines; char l1[64], l2[64]; } name_fit_t;
+int tab_n(void);
+const char *tab_label(int t);
 int tab_shown(int t);
+int grid_cols(void);
+int grid_rows(void);
+int grid_per_page(void);
+void grid_geom(grid_geom_t *g);
+int tile_style_mode(void);
+int tile_labels_mode(void);
+int tile_digits_mode(void);
+int start_tab_mode(void);
+void grid_apply_start_tab(void);
 int sort_mode(void);
 void build_view(void);
 int pages(void);
 int view_at(int pos);
 int fav_slot(int app);
-name_fit_t fit_name(const char *s);
+name_fit_t fit_name(const char *s, int maxw, int max_lines);
 void draw_grid(void);
 void grid_hints(void);
 void key_grid(int code);
