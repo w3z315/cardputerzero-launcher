@@ -4,6 +4,8 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+## 0.7.0 – 2026-12-17
+
 - Choose a grid from 2 × 1 to 6 × 3 under Settings → Look. Preview tile styles, labels and number badges, choose a start tab, dim the wallpaper or pick a new accent colour. The default stays 5 × 2.
 - Organise apps into up to eight categories under Settings → Apps → Tabs & categories. Rename, reorder or hide tabs and assign apps directly from the list.
 - Settings loads audio, system, network and wallpaper information in the background. Changing the accent or dimming the wallpaper reuses the loaded picture.

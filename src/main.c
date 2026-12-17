@@ -10,7 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define VERSION "0.6.0"
+#define VERSION "0.7.0"
 #define TAB_HOLD_MS 3000   // TAB held this long locks (or turns the display off when lock is "off")
 #define TAB_HINT_MS 500
 #define LOCK_SHOW_MS 15000 // the visible lock screen goes dark after this long without keys

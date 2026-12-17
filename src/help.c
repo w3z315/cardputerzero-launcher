@@ -8,7 +8,7 @@ void draw_help(void)
 {
     static const char *const title[HELP_PAGES] = {"In the grid", "In search and app menu", "Device"};
     static const char *const rows[HELP_PAGES][8][2] = {
-        {{"F/X/Z/C", "Move selection (or arrows)"}, {"1–0", "Start tile on this page"},
+        {{"F/X/Z/C", "Move selection (or arrows)"}, {"1–0", "★ slot or tile on this page"},
          {"OK", "Start · empty slot: assign"}, {"Space", "Open search"}, {"Q/E · S · P", "Tab · sort · settings"},
          {"D · TAB", "Quick controls · app menu"}, {"ESC", "Go to ★, slot 1"}, {"⌫", "Select last started app"}},
         {{"type", "Filter results"}, {"fn+F/X", "Choose hit"}, {"fn+L/M", "Jump three hits"},
