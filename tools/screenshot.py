@@ -212,7 +212,9 @@ class Sim:
         if clock:   # libfaketime: a fixed wall clock for reproducible PNGs; timers keep real time
             env["FAKETIME_DONT_FAKE_MONOTONIC"] = "1"
             cmd = ["faketime", clock, binary]
-        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        # faketime forks the launcher. Keep both in a private group for cleanup.
+        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
         self.out = None
         end = time.time() + 5
         while self.out is None:   # the FIFO accepts a writer once the launcher has opened it
@@ -283,11 +285,12 @@ class Sim:
                 p.terminate()
                 p.wait(3)
         if self.proc and self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGTERM)
+            os.killpg(self.proc.pid, signal.SIGTERM)
             try:
                 self.proc.wait(3)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
+                os.killpg(self.proc.pid, signal.SIGKILL)
+                self.proc.wait()
         if self.out is not None:
             os.close(self.out)
             self.out = None
@@ -309,6 +312,8 @@ def main():
     ap.add_argument("--clock", metavar="'YYYY-MM-DD HH:MM:SS'",
                     help="start the launcher's wall clock at this time (needs faketime); "
                          "makes PNGs of an unchanged build byte-identical")
+    ap.add_argument("--single-frame", action="store_true",
+                    help="skip the extra 1.2 s cursor sampling with --clock to capture short-lived overlays")
     ap.add_argument("-v", "--verbose", action="store_true", help="print the launcher's own output")
     ap.add_argument("--write-demo-root", metavar="DIR", help="only write the demo app root to DIR and exit")
     a = ap.parse_args()
@@ -341,7 +346,7 @@ def main():
         for s in a.steps:
             if s.endswith(".png"):
                 sim.wait_stable(1.5)
-                write_png(s, sim.settled_frame() if a.clock else sim.frame(), a.scale)
+                write_png(s, sim.settled_frame() if a.clock and not a.single_frame else sim.frame(), a.scale)
                 print(s)
             elif s.startswith("sleep:"):
                 time.sleep(float(s.split(":", 1)[1]))
