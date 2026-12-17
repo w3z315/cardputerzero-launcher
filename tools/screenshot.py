@@ -143,7 +143,7 @@ class Sim:
             "dpkg-query": 'case "$3" in m5cardputerzero-files) printf 1.0.3 ;; m5cardputerzero-music) printf 1.0.2 ;; '
                           'm5cardputerzero-piano) printf 1.0.1 ;; applaunch) printf 0.6.111 ;; *) exit 1 ;; esac',
             # the GitHub release API: Files has a newer release; launcher also reports a newer tag
-            "curl": 'for a; do u=$a; done; case "$u" in *cardputerzero-launcher*) printf \'{"tag_name": "v0.6.0"}\'; exit 0 ;; '
+            "curl": 'for a; do u=$a; done; case "$u" in *cardputerzero-launcher*) printf \'{"tag_name": "v0.6.1"}\'; exit 0 ;; '
                     '*Files*) v=1.0.4; p=m5cardputerzero-files_ ;; '
                     '*Music*) v=1.0.2; p=m5cardputerzero-music_ ;; *) v=1.0.1; p=m5cardputerzero-piano_ ;; esac; '
                     'printf \'{"tag_name": "v%s", "assets": [{"name": "%s%s_m5stack1_arm64.deb"}]}\' $v $p $v',
