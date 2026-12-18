@@ -69,7 +69,7 @@ Brightness (fn+U/I), volume (fn+A/S/D), screenshots (fn+J) and ending a running 
 
 ## Resource usage
 
-The [v0.7.0 arm64 package](https://github.com/w3z315/cardputerzero-launcher/releases/tag/v0.7.0) is **183 KiB** to download. Debian reports **556 KiB** installed.
+The [v0.7.1 arm64 package](https://github.com/w3z315/cardputerzero-launcher/releases/tag/v0.7.1) is about **183 KiB** to download and takes about **0.5 MiB** on disk.
 
 We measured the launcher process on one CardputerZero running Debian 13.7 with `0.7.0~rc2` as the default launcher. Each row covers one minute with no input and no app open. Memory values are medians of one-second samples. CPU usage is the average over the minute.
 
@@ -80,7 +80,7 @@ We measured the launcher process on one CardputerZero running Debian 13.7 with `
 
 **PSS** counts private RAM plus the launcher's share of shared pages. **RSS** counts those shared pages in full. Don't add the two. The device used compressed swap (zram). As pages moved to swap, RSS on the home screen ranged from 1.65 to 3.69 MiB. The swap column shows the size before compression.
 
-**Idle behaviour.** With the display off, the launcher waits for input, Bluetooth events or the next battery check. In a separate test on the same locked device, we counted **95 context switches with RC2's one-second timer and 12 with the new event loop**. Each build ran for 60 seconds. The counts include voluntary and involuntary switches across all launcher threads. Battery life was not measured.
+**Idle behaviour.** With the display off, the launcher waits for input, Bluetooth events or the next battery check. In a separate test on the same locked device, we counted **95 context switches with RC2's one-second timer and 12 with the event loop in v0.7.1**. Each build ran for 60 seconds. The counts include voluntary and involuntary switches across all launcher threads. Battery life was not measured.
 
 <details>
 <summary>Check memory on your CardputerZero</summary>
@@ -126,10 +126,10 @@ sh /usr/share/cardputerzero-launcher/launcher-switch.sh status
 
 ## Update
 
-Download the arm64 package from the [latest release](https://github.com/w3z315/cardputerzero-launcher/releases/latest) and install it over the old one. Your favourites and settings are kept. For v0.7.0, run the following command on the device.
+Download the arm64 package from the [latest release](https://github.com/w3z315/cardputerzero-launcher/releases/latest) and install it over the old one. Your favourites and settings are kept. For v0.7.1, run the following command on the device.
 
 ```sh
-sudo apt install ./cardputerzero-launcher_0.7.0_arm64.deb
+sudo apt install ./cardputerzero-launcher_0.7.1_arm64.deb
 ```
 
 If it is your default launcher, restart it to load the new version (or reboot):
@@ -287,7 +287,7 @@ On the device itself (needs `gcc` and `make`):
 make deb
 ```
 
-The package version defaults to the version in `src/main.c`. Run `./build.sh 0.7.0` or `make deb VERSION=0.7.0` to set the package version explicitly. This leaves the version shown in the launcher unchanged.
+The package version defaults to the version in `src/main.c`. Run `./build.sh 0.7.1` or `make deb VERSION=0.7.1` to set the package version explicitly. This leaves the version shown in the launcher unchanged.
 
 `make` alone builds a binary for the machine you are on. On a Linux PC you can run checks and take screenshots in the simulator without a device:
 

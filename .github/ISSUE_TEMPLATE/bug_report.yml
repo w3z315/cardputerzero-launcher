@@ -27,7 +27,7 @@ body:
     attributes:
       label: Launcher version
       description: "Shown on the key help pages (fn+H, bottom right), or run /usr/share/APPLaunch/bin/cardputerzero-launcher --version"
-      placeholder: "0.7.0"
+      placeholder: "0.7.1"
     validations:
       required: true
   - type: dropdown

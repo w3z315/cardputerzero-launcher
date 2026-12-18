@@ -4,6 +4,8 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+## 0.7.1 – 2026-12-18
+
 - The launcher wakes less often when idle. With the display off it skips status and clock refreshes while still checking the battery and listening for input.
 
 ## 0.7.0 – 2026-12-17
