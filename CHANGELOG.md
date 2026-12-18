@@ -4,6 +4,8 @@ User-visible changes per release. Pull requests add a line under **Unreleased**;
 
 ## Unreleased
 
+- The launcher wakes less often when idle. With the display off it skips status and clock refreshes while still checking the battery and listening for input.
+
 ## 0.7.0 – 2026-12-17
 
 - Choose a grid from 2 × 1 to 6 × 3 under Settings → Look. Preview tile styles, labels and number badges, choose a start tab, dim the wallpaper or pick a new accent colour. The default stays 5 × 2.

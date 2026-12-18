@@ -22,6 +22,8 @@ shot 01-favourites.png e 02-all.png e 03-radio.png e e 04-games.png
 shot space s n 05-search.png bksp bksp z z z 06-search-empty.png
 shot tab 07-app-menu.png esc e tab x x x x 08-app-menu-all.png
 shot right right down 09-selection.png s 10-sort.png
+# Capture the hint after the centre note expires, before the hint itself disappears.
+shot --single-frame right right down s sleep:1.1 52-sort-hint.png
 shot p 11-settings.png ok 12-settings-display.png esc x x x ok 13-settings-look.png
 shot p x x x x ok 14-settings-apps.png esc f f ok 15-settings-network.png
 shot p x x ok x x x x x x x x x x ok 29-bluetooth.png x x x 30-bluetooth-device.png x x ok right sleep:0.5 ok 31-bluetooth-new-devices.png x ok right sleep:0.5 ok sleep:1 32-bluetooth-confirm-code.png
