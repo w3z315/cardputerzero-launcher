@@ -71,19 +71,24 @@ Brightness (fn+U/I), volume (fn+A/S/D), screenshots (fn+J) and ending a running 
 
 The [v0.7.1 arm64 package](https://github.com/w3z315/cardputerzero-launcher/releases/tag/v0.7.1) is about **183 KiB** to download and takes about **0.5 MiB** on disk.
 
-We measured the launcher process on one CardputerZero running Debian 13.7 with `0.7.0~rc2` as the default launcher. Each row covers one minute with no input and no app open. Memory values are medians of one-second samples. CPU usage is the average over the minute.
+We measured v0.7.1 as the default launcher on one CardputerZero running Debian 13.7 with the 5 × 2 grid. Each row covers one minute with no input and no app open.
 
-| State | RAM (PSS) | RAM (RSS) | Swap | CPU (one core) |
-|---|---:|---:|---:|---:|
-| 5 × 2 home screen just after boot | 0.70 MiB | 2.09 MiB | 1.21 MiB | 0.62% |
-| Locked, display off | 1.05 MiB | 2.44 MiB | 1.09 MiB | 0.02% |
+In each state, median RAM use was **2.25 MiB (0.44%)** by PSS and **3.69 MiB (0.72%)** by RSS, with **0 MiB of swap**. We took 60 samples per state, one per second. RAM percentages use 512 MiB of [physical memory](https://docs.m5stack.com/en/CardputerZero#specifications) as the baseline.
 
-**PSS** counts private RAM plus the launcher's share of shared pages. **RSS** counts those shared pages in full. Don't add the two. The device used compressed swap (zram). As pages moved to swap, RSS on the home screen ranged from 1.65 to 3.69 MiB. The swap column shows the size before compression.
+| Launcher state | CPU time in 60 s | Average CPU (one core) | Context switches |
+|---|---:|---:|---:|
+| Home screen, first minute after launcher restart | 835.11 ms | 1.39% | 129 |
+| Home screen after unlocking | 22.74 ms | 0.038% | 48 |
+| Locked, display off | 1.78 ms | 0.0030% | 14 |
 
-**Idle behaviour.** With the display off, the launcher waits for input, Bluetooth events or the next battery check. In a separate test on the same locked device, we counted **95 context switches with RC2's one-second timer and 12 with the event loop in v0.7.1**. Each build ran for 60 seconds. The counts include voluntary and involuntary switches across all launcher threads. Battery life was not measured.
+In these runs, the launcher used **20.96 ms less CPU time (92%)** and made **34 fewer context switches (71%)** with the display off than on the unlocked home screen. Battery life was not measured.
+
+For the first 30 seconds after startup, the launcher redraws the screen twice a second so it appears as soon as the boot logo clears. With the display off, it waits for input, Bluetooth events or the next battery check.
 
 <details>
 <summary>Check memory on your CardputerZero</summary>
+
+**PSS** counts private RAM plus the launcher's share of shared pages. **RSS** counts those shared pages in full. Don't add the two.
 
 If the launcher is running as your default, run these commands as your normal user. They show a single snapshot. Your app list, wallpaper and other activity can change the numbers.
 
